@@ -13,7 +13,9 @@ func _ready() -> void:
 	Net.drop_added.connect(func(id, item, n, pos): drops[id] = {"item": item, "pos": pos})
 	Net.drop_removed.connect(func(id): drops.erase(id))
 	Net.toast.connect(func(k, a): print("toast: ", k, " ", a))
-	Net.connect_to("127.0.0.1")
+	# optional server address after --, e.g. wss://host/stick-kingdoms
+	var args := OS.get_cmdline_user_args()
+	Net.connect_to(args[0] if args.size() > 0 else "127.0.0.1")
 	await Net.connection_ok
 	var user := "tester%d" % (randi() % 100000)
 	Net.c_register.rpc_id(1, user, "secret1")

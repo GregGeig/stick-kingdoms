@@ -57,9 +57,19 @@ func _ready() -> void:
 
 # ================================================================ setup
 
-func host(port: int = PORT) -> Error:
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, 64)
+## websocket = true serves WebSocket (TCP) instead of ENet (UDP): needed behind an HTTP
+## ingress such as LeoCloud, where clients connect with a ws:// or wss:// address.
+func host(port: int = PORT, websocket: bool = false) -> Error:
+	var peer: MultiplayerPeer
+	var err: Error
+	if websocket:
+		var ws := WebSocketMultiplayerPeer.new()
+		err = ws.create_server(port)
+		peer = ws
+	else:
+		var en := ENetMultiplayerPeer.new()
+		err = en.create_server(port, 64)
+		peer = en
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
@@ -69,13 +79,22 @@ func host(port: int = PORT) -> Error:
 	add_child(server)
 	multiplayer.peer_connected.connect(server.on_peer_connected)
 	multiplayer.peer_disconnected.connect(server.on_peer_disconnected)
-	print("[server] Stick Kingdoms server listening on port %d" % port)
+	print("[server] Stick Kingdoms server listening on port %d (%s)" % [port, "WebSocket/TCP" if websocket else "ENet/UDP"])
 	return OK
 
 
 func connect_to(address: String) -> Error:
 	close()
-	var host_part := address.strip_edges()
+	var addr := address.strip_edges()
+	# ws://host:port/path or wss://host/path -> WebSocket (e.g. a server on LeoCloud)
+	if addr.begins_with("ws://") or addr.begins_with("wss://"):
+		var ws := WebSocketMultiplayerPeer.new()
+		var ws_err := ws.create_client(addr)
+		if ws_err != OK:
+			return ws_err
+		multiplayer.multiplayer_peer = ws
+		return OK
+	var host_part := addr
 	var port := PORT
 	if ":" in host_part:
 		port = int(host_part.get_slice(":", 1))

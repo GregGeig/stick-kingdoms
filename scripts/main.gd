@@ -16,7 +16,7 @@ func _ready() -> void:
 		for a in args:
 			if a.begins_with("--port="):
 				port = int(a.get_slice("=", 1))
-		var err := Net.host(port)
+		var err := Net.host(port, "--websocket" in args)
 		if err != OK:
 			printerr("[server] could not open port %d (error %d) - is a server already running?" % [port, err])
 			get_tree().quit(1)

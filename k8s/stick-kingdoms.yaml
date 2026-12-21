@@ -1,0 +1,85 @@
+# Stick Kingdoms dedicated server on LeoCloud.
+# Players connect with: wss://it220215.cloud.htl-leonding.ac.at/stick-kingdoms
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stick-kingdoms-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stick-kingdoms
+  labels: {app: stick-kingdoms}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # one server owns the save files on the RWO volume
+  selector:
+    matchLabels: {app: stick-kingdoms}
+  template:
+    metadata:
+      labels: {app: stick-kingdoms}
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: server
+          image: ghcr.io/greggeig/stick-kingdoms:latest # set to the commit tag by the workflow
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 100Mi}
+            limits: {cpu: "1", memory: 768Mi, ephemeral-storage: 300Mi}
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8080}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: stick-kingdoms-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stick-kingdoms
+spec:
+  selector: {app: stick-kingdoms}
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: stick-kingdoms
+  annotations:
+    # long-lived WebSocket connections
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: it220215.cloud.htl-leonding.ac.at
+      http:
+        paths:
+          - path: /stick-kingdoms
+            pathType: Prefix
+            backend:
+              service:
+                name: stick-kingdoms
+                port: {number: 80}

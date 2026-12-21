@@ -19,6 +19,23 @@ Open the folder in Godot 4.7 and press **Play**.
    headless server in the background, and stops it again when you quit.
 3. Create a kingdom (you get a 6-digit PIN) or join one with a PIN.
 
+### Online server (LeoCloud)
+
+A dedicated server runs on LeoCloud. On the login screen enter this server address and
+leave **Start a server on this PC** unticked:
+
+```
+wss://it220215.cloud.htl-leonding.ac.at/stick-kingdoms
+```
+
+LeoCloud only lets traffic in through its HTTPS ingress, so that server speaks WebSocket
+(`--websocket`) instead of UDP. Addresses starting with `ws://` or `wss://` use WebSocket,
+anything else uses UDP as before.
+
+Every push to `main` deploys it: `.github/workflows/deploy.yml` builds the `Dockerfile` into
+`ghcr.io/greggeig/stick-kingdoms` and applies `k8s/` with kubectl (repo secret `KUBECONFIG`).
+Saves live on the `stick-kingdoms-data` volume.
+
 ### Linux (x86_64) build
 
 Download `stick-kingdoms-linux-x86_64.tar.gz` from the GitHub release, then:
