@@ -1,0 +1,110 @@
+# Stick Kingdoms
+
+A 3D third-person multiplayer survival/building game made with Godot 4.7 (GDScript).
+Every asset is either generated in code or free to use:
+
+| Asset | Source |
+|---|---|
+| Stick man, pine trees, rocks, tools, house, tool station, campfire, cows, chickens, terrain, clouds | Generated from primitives in `scripts/models/` and `scripts/world/` |
+| Wooden buttons, parchment panels, item icons | Drawn in code (`scripts/ui/`) |
+| Music (medieval lute loop) and all sound effects | Synthesised at startup (`scripts/autoload/audio.gd`) |
+| Font "MedievalSharp" | Google Fonts, SIL Open Font License (`assets/fonts/OFL.txt`) |
+
+## Running it
+
+Open the folder in Godot 4.7 and press **Play**.
+
+1. **Start Playing** asks you to log in or create an account.
+2. Leave the server as `127.0.0.1` and tick **Start a server on this PC**. The game then starts a
+   headless server in the background, and stops it again when you quit.
+3. Create a kingdom (you get a 6-digit PIN) or join one with a PIN.
+
+### Linux (x86_64) build
+
+Download `stick-kingdoms-linux-x86_64.tar.gz` from the GitHub release, then:
+
+```sh
+tar xzf stick-kingdoms-linux-x86_64.tar.gz
+./stick-kingdoms.x86_64                       # play
+./stick-kingdoms.x86_64 --headless -- --server  # dedicated server
+```
+
+To build it yourself (needs the Godot 4.7 export templates):
+
+```sh
+godot --headless --path . --export-release "Linux x86_64" build/linux/stick-kingdoms.x86_64
+```
+
+### Playing with friends
+
+Run one dedicated server:
+
+```sh
+godot --headless --path /path/to/stick-kingdoms -- --server            # port 24565 (UDP)
+godot --headless --path /path/to/stick-kingdoms -- --server --port=25000
+godot --headless --path /path/to/stick-kingdoms -- --server --time-scale=8   # days pass 8x faster (testing)
+```
+
+Everyone else enters the server's IP address on the login screen (for example `192.168.0.12`,
+or `host:port`) and leaves **Start a server on this PC** unticked. To play over the internet,
+the server's UDP port has to be reachable: forward the port on the router or rent a small VPS.
+
+The server stores accounts and kingdoms in `user://server/` (on macOS that is
+`~/Library/Application Support/Godot/app_userdata/Stick Kingdoms/server/`). Passwords are stored
+salted and hashed.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| W A S D | Move (Shift: sprint, Space: jump) |
+| Mouse | Look around, navigate the inventory |
+| Left click | Attack / mine / place a building (hold to keep swinging) |
+| Right click | Eat food |
+| E | Pick up items / cook raw meat at a campfire / use a tool station |
+| Tab | Inventory (16 slots) and crafting, with your character on the right |
+| 1-5 / mouse wheel | Choose a hotbar slot |
+| R | Rotate the building you're placing |
+| Esc | Pause menu (continue, settings, main menu, exit) |
+
+## Rules
+
+- You start with an axe and a pickaxe. A tree or stone takes 4 hits with the right tool, or 10 by
+  hand, and drops 1 wood or 1 stone. Harvested trees and stones grow back after 5 minutes.
+- Axes and pickaxes break after 20 trees or stones. Swords break after 50 hits.
+- Crafting:
+  - House: 4 wood + 2 stone
+  - Tool station: 6 stone + 1 wood
+  - Campfire: 3 wood
+  - Sword (2 stone + 1 wood), pickaxe (1 stone + 2 wood) and axe (2 wood + 1 stone) can only be
+    crafted at a tool station: walk up to it and press **E** to open its menu.
+- Day and night: one full day takes 10 minutes, and about 3.5 minutes of that is night. When it
+  gets dark, **shadow bushes** (small dark bushes with glowing eyes) spawn around players, chase
+  them and bite for 9 damage. Hide inside a house, where they can't follow, or fight back: any
+  weapon hurts them, and a sword does double damage. They won't come close to campfires and they
+  burn at sunrise. If your health reaches 0 you wake up in the middle of the kingdom and keep your
+  inventory. Health comes back slowly while your food bar is above 25%.
+- Cows die after 5 sword hits and drop 2 raw beef. Chickens die after 3 hits and drop 1 raw
+  chicken. Cook the meat at a campfire with E and eat it with right click. The food bar empties
+  over 20 minutes. If it reaches zero you walk slower.
+
+## Project layout
+
+```
+scripts/autoload/  settings, lang (EN/DE), audio, net (all RPCs)
+scripts/server/    authoritative server: accounts, kingdoms, inventories, animals, persistence
+scripts/world/     deterministic world generation (shared by server and client) and visuals
+scripts/models/    procedural meshes and the animated stick man
+scripts/game/      client game scene and local player controller
+scripts/ui/        theme, main menu, HUD, inventory/crafting, settings
+tests/             check.tscn (compiles every script), net_test.tscn (end-to-end against a
+                   running server), visual_test.tscn (windowed screenshots),
+                   grip_test.tscn (close-ups of the held tools)
+```
+
+To run the tests, start a server first (`--time-scale=8` for the night part of net_test), then:
+
+```sh
+godot --headless --path . res://tests/check.tscn
+godot --headless --path . res://tests/net_test.tscn
+```

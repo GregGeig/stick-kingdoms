@@ -1,0 +1,104 @@
+class_name ItemIcon
+extends Control
+## Vector-drawn item icons (no image files needed).
+
+var item_id := "":
+	set(v):
+		item_id = v
+		queue_redraw()
+
+
+func _init(id: String = "") -> void:
+	item_id = id
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _draw() -> void:
+	if item_id == "":
+		return
+	var s := minf(size.x, size.y)
+	var o := (size - Vector2(s, s)) / 2.0
+	draw_set_transform(o, 0.0, Vector2(s / 100.0, s / 100.0))
+	var wood := Color(0.62, 0.4, 0.2)
+	var wood_d := Color(0.38, 0.22, 0.1)
+	var stone := Color(0.62, 0.62, 0.66)
+	var stone_d := Color(0.36, 0.36, 0.4)
+	var outline := Color(0.15, 0.08, 0.04)
+	match item_id:
+		"wood":
+			draw_line(Vector2(18, 70), Vector2(80, 36), outline, 30)
+			draw_line(Vector2(20, 69), Vector2(78, 37), Color(0.58, 0.27, 0.2), 24)
+			draw_circle(Vector2(80, 36), 15, outline)
+			draw_circle(Vector2(80, 36), 12, Color(0.85, 0.65, 0.4))
+			draw_arc(Vector2(80, 36), 7, 0, TAU, 16, wood, 2)
+		"stone":
+			var pts := PackedVector2Array([Vector2(20, 70), Vector2(28, 38), Vector2(52, 24), Vector2(76, 34), Vector2(84, 62), Vector2(62, 80), Vector2(32, 80)])
+			_poly(pts, stone, outline)
+			draw_polyline(PackedVector2Array([Vector2(28, 38), Vector2(48, 50), Vector2(76, 34)]), stone_d, 3)
+			draw_line(Vector2(48, 50), Vector2(52, 78), stone_d, 3)
+		"axe":
+			draw_line(Vector2(28, 88), Vector2(64, 16), outline, 12)
+			draw_line(Vector2(28, 88), Vector2(64, 16), wood, 7)
+			_poly(PackedVector2Array([Vector2(56, 26), Vector2(86, 22), Vector2(90, 50), Vector2(66, 46)]), stone, outline)
+		"pickaxe":
+			draw_line(Vector2(26, 88), Vector2(62, 24), outline, 12)
+			draw_line(Vector2(26, 88), Vector2(62, 24), wood, 7)
+			var arc := PackedVector2Array([Vector2(22, 34), Vector2(40, 18), Vector2(62, 14), Vector2(84, 22), Vector2(94, 40)])
+			draw_polyline(arc, outline, 15)
+			draw_polyline(arc, stone, 9)
+		"sword":
+			_poly(PackedVector2Array([Vector2(36, 60), Vector2(78, 14), Vector2(88, 12), Vector2(86, 22), Vector2(40, 64)]), stone, outline)
+			draw_line(Vector2(28, 52), Vector2(48, 72), outline, 10)
+			draw_line(Vector2(28, 52), Vector2(48, 72), wood, 6)
+			draw_line(Vector2(38, 62), Vector2(18, 84), outline, 11)
+			draw_line(Vector2(38, 62), Vector2(18, 84), wood_d, 7)
+		"raw_beef", "cooked_beef":
+			var c := Color(0.82, 0.28, 0.3) if item_id == "raw_beef" else Color(0.5, 0.27, 0.12)
+			_poly(_blob(Vector2(46, 52), 30, 22), c, outline)
+			draw_circle(Vector2(46, 52), 9, Color(0.98, 0.9, 0.85) if item_id == "raw_beef" else Color(0.7, 0.45, 0.25))
+			draw_line(Vector2(70, 46), Vector2(90, 36), outline, 10)
+			draw_line(Vector2(70, 46), Vector2(90, 36), Color(0.96, 0.94, 0.86), 6)
+		"raw_chicken", "cooked_chicken":
+			var c := Color(0.97, 0.75, 0.68) if item_id == "raw_chicken" else Color(0.78, 0.48, 0.18)
+			_poly(_blob(Vector2(40, 40), 24, 26), c, outline)
+			draw_line(Vector2(56, 58), Vector2(80, 84), outline, 12)
+			draw_line(Vector2(56, 58), Vector2(80, 84), Color(0.96, 0.94, 0.86), 7)
+			draw_circle(Vector2(82, 86), 7, Color(0.96, 0.94, 0.86))
+		"house":
+			_poly(PackedVector2Array([Vector2(22, 50), Vector2(78, 50), Vector2(78, 88), Vector2(22, 88)]), wood, outline)
+			_poly(PackedVector2Array([Vector2(12, 52), Vector2(50, 16), Vector2(88, 52)]), Color(0.36, 0.22, 0.14), outline)
+			draw_rect(Rect2(42, 64, 16, 24), wood_d)
+			for y in [58, 68, 78]:
+				draw_line(Vector2(24, y), Vector2(40, y), wood_d, 2)
+				draw_line(Vector2(60, y), Vector2(76, y), wood_d, 2)
+		"workbench":
+			_poly(PackedVector2Array([Vector2(10, 44), Vector2(90, 44), Vector2(90, 54), Vector2(10, 54)]), wood, outline)
+			draw_line(Vector2(18, 54), Vector2(18, 90), outline, 9)
+			draw_line(Vector2(82, 54), Vector2(82, 90), outline, 9)
+			draw_line(Vector2(18, 54), Vector2(18, 88), wood_d, 5)
+			draw_line(Vector2(82, 54), Vector2(82, 88), wood_d, 5)
+			_poly(PackedVector2Array([Vector2(48, 44), Vector2(50, 32), Vector2(40, 26), Vector2(84, 26), Vector2(74, 32), Vector2(76, 44)]), stone, outline)
+		"campfire":
+			draw_line(Vector2(16, 86), Vector2(84, 66), outline, 13)
+			draw_line(Vector2(16, 66), Vector2(84, 86), outline, 13)
+			draw_line(Vector2(16, 86), Vector2(84, 66), Color(0.3, 0.2, 0.15), 8)
+			draw_line(Vector2(16, 66), Vector2(84, 86), Color(0.3, 0.2, 0.15), 8)
+			_poly(PackedVector2Array([Vector2(30, 74), Vector2(34, 44), Vector2(44, 54), Vector2(50, 14), Vector2(60, 50), Vector2(66, 40), Vector2(70, 74)]), Color(1, 0.55, 0.1), outline)
+			_poly(PackedVector2Array([Vector2(40, 74), Vector2(50, 40), Vector2(60, 74)]), Color(1, 0.88, 0.2), Color(1, 0.6, 0.1))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _poly(pts: PackedVector2Array, fill: Color, line: Color) -> void:
+	draw_colored_polygon(pts, fill)
+	var closed := pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, line, 3.5, true)
+
+
+func _blob(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for k in 12:
+		var a := k * TAU / 12.0
+		var r := 1.0 + sin(a * 3.0) * 0.08
+		pts.append(c + Vector2(cos(a) * rx, sin(a) * ry) * r)
+	return pts

@@ -1,0 +1,245 @@
+extends CharacterBody3D
+## Local third-person stick player: movement, camera, attacking/mining, placing, picking up.
+
+const WALK := 4.5
+const SPRINT := 7.5
+const JUMP := 5.2
+const GRAVITY := 16.0
+const ATTACK_COOLDOWN := 0.42
+
+var game
+var model: Stickman
+var yaw := 0.0
+var pitch := -0.25
+var spring: SpringArm3D
+var camera: Camera3D
+
+var _send_acc := 0.0
+var _attack_cd := 0.0
+var _ghost: Node3D
+var _ghost_type := ""
+var _ghost_rot := 0.0
+var _ghost_ok := false
+var _moving := 0.0
+
+
+func _ready() -> void:
+	collision_layer = 1
+	collision_mask = 1
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.3
+	cap.height = 1.8
+	cs.shape = cap
+	cs.position.y = 0.9
+	add_child(cs)
+	model = Stickman.new()
+	add_child(model)
+	var pivot := Node3D.new()
+	pivot.name = "CamPivot"
+	pivot.position = Vector3(0, 1.6, 0)
+	add_child(pivot)
+	spring = SpringArm3D.new()
+	spring.spring_length = 4.6
+	spring.margin = 0.3
+	spring.position = Vector3(0.55, 0, 0)
+	spring.add_excluded_object(get_rid())
+	pivot.add_child(spring)
+	camera = Camera3D.new()
+	camera.fov = 70
+	camera.current = true
+	spring.add_child(camera)
+	yaw = rotation.y
+	rotation = Vector3.ZERO
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if game.ui_open():
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var sens := Settings.mouse_sensitivity * 0.01
+		yaw -= event.relative.x * sens
+		pitch -= event.relative.y * sens * (-1.0 if Settings.invert_y else 1.0)
+		pitch = clampf(pitch, -1.25, 0.7)
+	elif event is InputEventMouseButton and event.pressed:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			get_viewport().set_input_as_handled()
+			return
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				game.select_slot(posmod(Net.selected - 1, Items.HOTBAR_SIZE))
+			MOUSE_BUTTON_WHEEL_DOWN:
+				game.select_slot(posmod(Net.selected + 1, Items.HOTBAR_SIZE))
+	for k in Items.HOTBAR_SIZE:
+		if event.is_action_pressed("slot_%d" % (k + 1)):
+			game.select_slot(k)
+	if event.is_action_pressed("interact"):
+		_interact()
+	if event.is_action_pressed("use"):
+		_use()
+	if event.is_action_pressed("rotate_build"):
+		_ghost_rot += PI / 4.0
+
+
+func _physics_process(delta: float) -> void:
+	var locked: bool = game.ui_open()
+	spring.get_parent().rotation = Vector3(pitch, yaw, 0)
+	var input := Vector2.ZERO
+	if not locked:
+		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var dir := (Basis(Vector3.UP, yaw) * Vector3(input.x, 0, input.y))
+	var spd := SPRINT if Input.is_action_pressed("sprint") and not locked else WALK
+	if Net.hunger <= 0.0:
+		spd *= 0.55
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	elif Input.is_action_just_pressed("jump") and not locked:
+		velocity.y = JUMP
+	velocity.x = move_toward(velocity.x, dir.x * spd, 40.0 * delta)
+	velocity.z = move_toward(velocity.z, dir.z * spd, 40.0 * delta)
+	move_and_slide()
+	if global_position.y < -20.0:
+		global_position = Vector3(0, game.gen.ground_y(0, 0) + 2.0, 0)
+		velocity = Vector3.ZERO
+	var hspeed := Vector2(velocity.x, velocity.z).length()
+	_moving = clampf(hspeed / SPRINT, 0.0, 1.0)
+	model.speed_factor = lerpf(model.speed_factor, _moving if is_on_floor() else 0.2, 0.2)
+	if hspeed > 0.3:
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-velocity.x, -velocity.z), 12.0 * delta)
+	elif model.is_attacking() or _ghost != null:
+		model.rotation.y = lerp_angle(model.rotation.y, yaw, 12.0 * delta)
+	model.set_held(Net.held_item_id())
+	# attack / place (hold to keep swinging)
+	_attack_cd -= delta
+	if not locked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("attack") and _attack_cd <= 0.0:
+		_primary()
+	_update_ghost()
+	# network sync
+	_send_acc += delta
+	if _send_acc >= 1.0 / 15.0:
+		_send_acc = 0.0
+		Net.c_state.rpc_id(1, global_position, model.rotation.y, _moving)
+
+
+func _primary() -> void:
+	var held := Net.held_item_id()
+	if held != "" and Items.def(held).kind == "placeable":
+		_attack_cd = 0.5
+		if _ghost and _ghost_ok:
+			Net.c_place.rpc_id(1, Net.selected, _ghost.global_position, _ghost.rotation.y)
+			Audio.play("place")
+		elif _ghost:
+			Audio.play("click")
+			game.hud.toast("TOAST_CANT_PLACE")
+		return
+	_attack_cd = ATTACK_COOLDOWN
+	model.rotation.y = yaw
+	model.play_attack()
+	var hit := aim()
+	var kind := ""
+	var id := -1
+	if not hit.is_empty():
+		var col: Object = hit.collider
+		if col.has_meta("kind") and global_position.distance_to(hit.position) <= Items.REACH + 0.5:
+			kind = col.get_meta("kind")
+			id = col.get_meta("id", -1)
+	if kind == "tree":
+		Audio.play("chop")
+	elif kind == "stone":
+		Audio.play("mine")
+	elif kind == "animal":
+		Audio.play("hit")
+	else:
+		kind = ""
+	Net.c_attack.rpc_id(1, kind, id)
+
+
+## Ray from the camera through the crosshair.
+func aim(max_dist: float = 12.0, areas: bool = true) -> Dictionary:
+	var from := camera.global_position
+	var to := from + -camera.global_transform.basis.z * (spring.spring_length + max_dist)
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.exclude = [get_rid()]
+	q.collide_with_areas = areas
+	q.collision_mask = 1 | 2
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+
+func _interact() -> void:
+	var drop: int = game.nearest_drop(global_position, 2.8)
+	if drop >= 0:
+		Net.c_pickup.rpc_id(1, drop)
+		Audio.play("pickup")
+		return
+	var fire: Dictionary = game.nearest_building(global_position, "campfire", 3.8)
+	var cooking := Items.def(Net.held_item_id()).has("cooks_to") and not fire.is_empty()
+	if not cooking and game.station_in_reach():
+		game.open_station()
+		return
+	if not fire.is_empty():
+		Net.c_cook.rpc_id(1, int(fire.id))
+		if Items.def(Net.held_item_id()).has("cooks_to"):
+			Audio.play("sizzle")
+
+
+func _use() -> void:
+	var held := Net.held_item_id()
+	if held != "" and Items.def(held).kind == "food":
+		Net.c_eat.rpc_id(1, Net.selected)
+		Audio.play("eat")
+
+
+func _update_ghost() -> void:
+	var held := Net.held_item_id()
+	var want := held if held != "" and Items.def(held).kind == "placeable" else ""
+	if want != _ghost_type:
+		if _ghost:
+			_ghost.queue_free()
+			_ghost = null
+		_ghost_type = want
+		if want != "":
+			_ghost = _make_ghost(want)
+			game.add_child(_ghost)
+	if _ghost == null:
+		return
+	var hit := aim(10.0, false)
+	var p: Vector3
+	if not hit.is_empty() and hit.collider.get_meta("kind", "") == "ground" and global_position.distance_to(hit.position) < 10.0:
+		p = hit.position
+	else:
+		p = global_position + Basis(Vector3.UP, yaw) * Vector3(0, 0, -4.5)
+	p.y = game.gen.building_y(_ghost_type, p.x, p.z, yaw + _ghost_rot)
+	_ghost.global_position = p
+	_ghost.rotation.y = yaw + _ghost_rot
+	var ok: bool = game.placement_ok(_ghost_type, p) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
+	if ok != _ghost_ok or _ghost.get_meta("init", false) == false:
+		_ghost_ok = ok
+		_ghost.set_meta("init", true)
+		_paint_ghost(_ghost, Models.ghost_material(ok))
+
+
+func _make_ghost(type: String) -> Node3D:
+	var b := Models.building(type)
+	var root := Node3D.new()
+	for c in b.get_children():
+		if c is CollisionShape3D:
+			continue
+		b.remove_child(c)
+		root.add_child(c)
+		if c is OmniLight3D:
+			c.visible = false
+	b.free()
+	return root
+
+
+func _paint_ghost(n: Node, mat: Material) -> void:
+	for c in n.get_children():
+		if c is MeshInstance3D:
+			c.material_override = mat
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_paint_ghost(c, mat)
+
+
+func ghost_rotation() -> float:
+	return yaw + _ghost_rot
