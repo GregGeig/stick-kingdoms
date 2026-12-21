@@ -99,8 +99,10 @@ func _physics_process(delta: float) -> void:
 	velocity.x = move_toward(velocity.x, dir.x * spd, 40.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * spd, 40.0 * delta)
 	move_and_slide()
-	if global_position.y < -20.0:
-		global_position = Vector3(0, game.gen.ground_y(0, 0) + 2.0, 0)
+	# fell through the ground (e.g. into a chunk that wasn't built yet): put back on top
+	var floor_y: float = game.gen.ground_y(global_position.x, global_position.z)
+	if global_position.y < floor_y - 6.0:
+		global_position.y = floor_y + 1.0
 		velocity = Vector3.ZERO
 	var hspeed := Vector2(velocity.x, velocity.z).length()
 	_moving = clampf(hspeed / SPRINT, 0.0, 1.0)

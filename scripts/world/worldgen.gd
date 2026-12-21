@@ -1,65 +1,61 @@
 class_name WorldGen
 extends RefCounted
-## Deterministic world layout from a seed. Pure data: used by server and client.
+## Deterministic, infinite world from a seed. Pure data: used by server and client.
+## Everything is a function of position, so any part of the world can be generated on
+## demand. Trees and stones are generated per CHUNK-sized square; their ids encode the
+## chunk, so the server can find a node from its id without generating the whole world.
 
-const HALF := 160.0
-const CELL := 1.0
-const N := 320 # cells per side (fine grid so hills look smooth instead of faceted)
+const CELL := 1.0 # terrain grid spacing in metres
+const CHUNK := 32 # cells per chunk side
+const CHUNK_SIZE := CELL * CHUNK
 const SPAWN_FLAT := 14.0
-const MOUNTAIN := Vector2(78, -92)
-const MOUNTAIN2 := Vector2(-104, 96)
-const PLAY_LIMIT := 150.0
-const AREA_SCALE := 3.0 # roughly how much bigger than the original 160 m map
+const NODE_ATTEMPTS := 11 # tree/stone placement attempts per chunk
+const ID_SPAN := 2000000 # chunk coordinate range used to encode node ids
+const ID_SLOTS := 64 # max nodes per chunk
+const _CACHE_MAX := 4096
 
 var seed_value: int
-var heights := PackedFloat32Array()
-var nodes: Array = [] # {id, type, pos, rot, scale, variant}
-var spires: Array = [] # unused (kept empty: the map only has trees and stones)
-var pebbles: Array = [] # tiny decorative rocks {pos, rot, scale, color}
+var _noise := FastNoiseLite.new()
+var _detail := FastNoiseLite.new()
 var _snow_noise := FastNoiseLite.new()
+var _mountain_noise := FastNoiseLite.new()
+var _chunk_cache := {} # Vector2i -> Array of node dicts
 
 
 func _init(p_seed: int) -> void:
 	seed_value = p_seed
+	_noise.seed = p_seed
+	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_noise.frequency = 0.018
+	_noise.fractal_octaves = 3
+	_detail.seed = p_seed + 99
+	_detail.frequency = 0.12
 	_snow_noise.seed = p_seed + 11
 	_snow_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_snow_noise.frequency = 0.006
 	_snow_noise.fractal_octaves = 2
-	_build_heights()
-	_build_nodes()
+	# mountain ranges: ridged noise, sparse and large
+	_mountain_noise.seed = p_seed + 23
+	_mountain_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_mountain_noise.frequency = 0.0045
+	_mountain_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_mountain_noise.fractal_octaves = 3
 
 
-func _build_heights() -> void:
-	var noise := FastNoiseLite.new()
-	noise.seed = seed_value
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.frequency = 0.018
-	noise.fractal_octaves = 3
-	var detail := FastNoiseLite.new()
-	detail.seed = seed_value + 99
-	detail.frequency = 0.12
-	heights.resize((N + 1) * (N + 1))
-	for j in N + 1:
-		for i in N + 1:
-			var x := -HALF + i * CELL
-			var z := -HALF + j * CELL
-			var h := noise.get_noise_2d(x, z) * 4.5 + detail.get_noise_2d(x, z) * 0.35
-			# flatten the spawn area
-			var d := Vector2(x, z).length()
-			var flat := lerpf(0.3, 1.0, smoothstep(SPAWN_FLAT * 0.6, SPAWN_FLAT * 1.6, d))
-			h *= flat
-			# snowy hill regions (never right at spawn)
-			h += snow_region(x, z) * (3.0 + (noise.get_noise_2d(x * 1.7, z * 1.7) * 0.5 + 0.5) * 7.0)
-			# mountain
-			var md := Vector2(x, z).distance_to(MOUNTAIN)
-			h += maxf(0.0, 1.0 - md / 34.0) ** 1.6 * 30.0
-			var md2 := Vector2(x, z).distance_to(MOUNTAIN2)
-			h += maxf(0.0, 1.0 - md2 / 42.0) ** 1.5 * 24.0
-			# rim: a ring of snowy mountains around the playable area
-			var edge := maxf(absf(x), absf(z))
-			var rim := smoothstep(PLAY_LIMIT - 10.0, HALF, edge)
-			h += rim * (16.0 + (noise.get_noise_2d(x * 2.5, z * 2.5) * 0.5 + 0.5) * 14.0)
-			heights[j * (N + 1) + i] = h
+# ---------------------------------------------------------------- terrain
+
+## Raw terrain height at a world position (the mesh samples this on the CELL grid).
+func height_at(x: float, z: float) -> float:
+	var h := _noise.get_noise_2d(x, z) * 4.5 + _detail.get_noise_2d(x, z) * 0.35
+	# flatten the spawn area
+	var d := Vector2(x, z).length()
+	h *= lerpf(0.3, 1.0, smoothstep(SPAWN_FLAT * 0.6, SPAWN_FLAT * 1.6, d))
+	# snowy hill regions (never right at spawn)
+	h += snow_region(x, z) * (3.0 + (_noise.get_noise_2d(x * 1.7, z * 1.7) * 0.5 + 0.5) * 7.0)
+	# mountain ranges, kept away from spawn
+	var m := smoothstep(0.25, 0.85, _mountain_noise.get_noise_2d(x, z))
+	h += pow(m, 1.6) * 15.0 * smoothstep(70.0, 130.0, d)
+	return h
 
 
 ## 0..1: how much a spot belongs to a snowy biome (snowy hills, snow-covered pines).
@@ -70,23 +66,21 @@ func snow_region(x: float, z: float) -> float:
 
 ## 0..1 snow cover at a point with ground height h (snowy biome or high up).
 func snow_at(x: float, z: float, h: float) -> float:
-	return maxf(snow_region(x, z), smoothstep(17.0, 21.0, h))
+	return maxf(snow_region(x, z), smoothstep(12.5, 15.5, h))
 
 
 func vertex_height(i: int, j: int) -> float:
-	i = clampi(i, 0, N)
-	j = clampi(j, 0, N)
-	return heights[j * (N + 1) + i]
+	return height_at(i * CELL, j * CELL)
 
 
-## Exact height of the flat-shaded terrain mesh (matches triangulation).
+## Exact height of the terrain mesh (matches its triangulation).
 func ground_y(x: float, z: float) -> float:
-	var gx := (x + HALF) / CELL
-	var gz := (z + HALF) / CELL
-	var i := clampi(int(floor(gx)), 0, N - 1)
-	var j := clampi(int(floor(gz)), 0, N - 1)
-	var fx := clampf(gx - i, 0.0, 1.0)
-	var fz := clampf(gz - j, 0.0, 1.0)
+	var gx := x / CELL
+	var gz := z / CELL
+	var i := int(floor(gx))
+	var j := int(floor(gz))
+	var fx := gx - i
+	var fz := gz - j
 	var a := vertex_height(i, j)
 	var b := vertex_height(i + 1, j)
 	var c := vertex_height(i, j + 1)
@@ -115,75 +109,122 @@ func building_y(type: String, x: float, z: float, rot: float) -> float:
 	return footprint_y(x, z, rot, Items.def(type).get("foot", Vector2(1, 1))) - 0.04
 
 
-func _ok_spot(p: Vector2, min_gap: float, taken: Array) -> bool:
-	if absf(p.x) > PLAY_LIMIT - 6 or absf(p.y) > PLAY_LIMIT - 6:
-		return false
-	if p.distance_to(MOUNTAIN) < 26.0 or p.distance_to(MOUNTAIN2) < 30.0:
-		return false
-	for t in taken:
-		if p.distance_to(t) < min_gap:
-			return false
-	return true
+## True where it is too high or steep for trees, stones and animals.
+func is_rough(x: float, z: float) -> bool:
+	var h := ground_y(x, z)
+	if h > 21.0:
+		return true
+	var e := 1.0
+	return absf(ground_y(x + e, z) - ground_y(x - e, z)) > 2.2 or absf(ground_y(x, z + e) - ground_y(x, z - e)) > 2.2
 
 
-func _build_nodes() -> void:
+# ---------------------------------------------------------------- chunks
+
+static func chunk_of(x: float, z: float) -> Vector2i:
+	return Vector2i(int(floor(x / CHUNK_SIZE)), int(floor(z / CHUNK_SIZE)))
+
+
+static func node_id(c: Vector2i, k: int) -> int:
+	return ((c.x + ID_SPAN / 2) * ID_SPAN + (c.y + ID_SPAN / 2)) * ID_SLOTS + k
+
+
+static func chunk_of_id(id: int) -> Vector2i:
+	var cc := id / ID_SLOTS
+	return Vector2i(cc / ID_SPAN - ID_SPAN / 2, cc % ID_SPAN - ID_SPAN / 2)
+
+
+func _chunk_rng(c: Vector2i, salt: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
+	# plain integer mixing (identical on every platform, unlike hash())
+	rng.seed = (seed_value * 73856093) ^ (c.x * 19349663) ^ (c.y * 83492791) ^ (salt * 2654435761)
+	return rng
+
+
+## Trees and stones of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
+func chunk_nodes(c: Vector2i) -> Array:
+	if _chunk_cache.has(c):
+		return _chunk_cache[c]
+	if _chunk_cache.size() > _CACHE_MAX:
+		_chunk_cache.clear()
+	var rng := _chunk_rng(c, 1)
+	var out: Array = []
 	var taken: Array = []
-	var id := 0
-	# guaranteed resources around spawn
-	for k in 16:
-		var type := "tree" if k % 2 == 0 else "stone"
-		for attempt in 30:
-			var ang := rng.randf() * TAU
-			var r := rng.randf_range(6.0, 16.0)
-			var p := Vector2(cos(ang), sin(ang)) * r
-			if _ok_spot(p, 3.2, taken):
-				taken.append(p)
-				nodes.append(_mk_node(id, type, p, rng))
-				id += 1
+	var origin := Vector2(c.x, c.y) * CHUNK_SIZE
+	var attempts := NODE_ATTEMPTS
+	# guaranteed resources close to spawn
+	var near_spawn := origin.distance_to(Vector2.ZERO) < CHUNK_SIZE * 1.5
+	if near_spawn:
+		attempts += 8
+	for k in attempts:
+		var type := "tree" if rng.randf() < 0.58 else "stone"
+		# keep a margin to the chunk edge so nodes of neighbouring chunks never overlap
+		var p := origin + Vector2(rng.randf_range(1.5, CHUNK_SIZE - 1.5), rng.randf_range(1.5, CHUNK_SIZE - 1.5))
+		var rot := rng.randf() * TAU
+		var sc := rng.randf_range(0.85, 1.25)
+		var sd := rng.randi()
+		if p.length() < 5.0 or is_rough(p.x, p.y):
+			continue
+		var ok := true
+		for t in taken:
+			if p.distance_to(t) < 3.0:
+				ok = false
 				break
-	for k in int(260 * AREA_SCALE):
-		var type := "tree" if rng.randf() < 0.55 else "stone"
-		var p := Vector2(rng.randf_range(-PLAY_LIMIT, PLAY_LIMIT), rng.randf_range(-PLAY_LIMIT, PLAY_LIMIT))
-		if p.length() < 5.0 or not _ok_spot(p, 3.0, taken):
+		if not ok:
 			continue
 		taken.append(p)
-		nodes.append(_mk_node(id, type, p, rng))
-		id += 1
-	for k in 360:
-		var p := Vector2(rng.randf_range(-PLAY_LIMIT, PLAY_LIMIT), rng.randf_range(-PLAY_LIMIT, PLAY_LIMIT))
-		pebbles.append({
-			"pos": Vector3(p.x, ground_y(p.x, p.y), p.y),
-			"rot": rng.randf() * TAU,
-			"scale": rng.randf_range(0.15, 0.4),
-			"seed": rng.randi(),
+		# stones sit on the lowest point under them so they never hover on slopes
+		var y := ground_y(p.x, p.y) if type == "tree" else footprint_y(p.x, p.y, 0.0, Vector2(0.7, 0.7)) + 0.05
+		out.append({
+			"id": node_id(c, k),
+			"type": type,
+			"pos": Vector3(p.x, y, p.y),
+			"snowy": snow_at(p.x, p.y, y) > 0.5,
+			"rot": rot,
+			"scale": sc,
+			"seed": sd,
 		})
+	_chunk_cache[c] = out
+	return out
 
 
-func _mk_node(id: int, type: String, p: Vector2, rng: RandomNumberGenerator) -> Dictionary:
-	# stones sit on the lowest point under them so they never hover on slopes
-	var y := ground_y(p.x, p.y) if type == "tree" else footprint_y(p.x, p.y, 0.0, Vector2(0.7, 0.7)) + 0.05
-	return {
-		"id": id,
-		"type": type,
-		"pos": Vector3(p.x, y, p.y),
-		"snowy": snow_at(p.x, p.y, y) > 0.5,
-		"rot": rng.randf() * TAU,
-		"scale": rng.randf_range(0.85, 1.25),
-		"seed": rng.randi(),
-	}
+## Small decorative rocks of one chunk (client only): [{pos, rot, scale, seed}].
+func chunk_pebbles(c: Vector2i) -> Array:
+	var rng := _chunk_rng(c, 2)
+	var out: Array = []
+	var origin := Vector2(c.x, c.y) * CHUNK_SIZE
+	for k in 4:
+		var p := origin + Vector2(rng.randf() * CHUNK_SIZE, rng.randf() * CHUNK_SIZE)
+		out.append({"pos": Vector3(p.x, ground_y(p.x, p.y), p.y), "rot": rng.randf() * TAU, "scale": rng.randf_range(0.15, 0.4), "seed": rng.randi()})
+	return out
 
 
-func random_open_point(rng: RandomNumberGenerator, max_r: float) -> Vector3:
+func node_by_id(id: int) -> Dictionary:
+	if id < 0:
+		return {}
+	for n in chunk_nodes(chunk_of_id(id)):
+		if int(n.id) == id:
+			return n
+	return {}
+
+
+## All trees and stones within r metres (horizontally) of pos.
+func nodes_near(pos: Vector3, r: float) -> Array:
+	var out: Array = []
+	var lo := chunk_of(pos.x - r, pos.z - r)
+	var hi := chunk_of(pos.x + r, pos.z + r)
+	var c2 := Vector2(pos.x, pos.z)
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			for n in chunk_nodes(Vector2i(cx, cz)):
+				if c2.distance_to(Vector2(n.pos.x, n.pos.z)) <= r:
+					out.append(n)
+	return out
+
+
+## A random walkable point within max_r of center.
+func random_open_point(rng: RandomNumberGenerator, max_r: float, center: Vector3 = Vector3.ZERO) -> Vector3:
 	for attempt in 40:
-		var p := Vector2(rng.randf_range(-max_r, max_r), rng.randf_range(-max_r, max_r))
-		if _ok_spot(p, 0.0, []):
+		var p := Vector2(center.x + rng.randf_range(-max_r, max_r), center.z + rng.randf_range(-max_r, max_r))
+		if not is_rough(p.x, p.y):
 			return Vector3(p.x, ground_y(p.x, p.y), p.y)
-	return Vector3(0, ground_y(0, 0), 0)
-
-
-func clamp_to_world(p: Vector3) -> Vector3:
-	p.x = clampf(p.x, -PLAY_LIMIT, PLAY_LIMIT)
-	p.z = clampf(p.z, -PLAY_LIMIT, PLAY_LIMIT)
-	return p
+	return Vector3(center.x, ground_y(center.x, center.z), center.z)

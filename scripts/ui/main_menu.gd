@@ -8,6 +8,7 @@ var start_message := ""
 
 var _cam: Camera3D
 var _clouds: Array = []
+var _chunks: ChunkWorld
 var _t := 0.0
 var _ui: Control
 var _buttons: VBoxContainer
@@ -21,8 +22,10 @@ func _ready() -> void:
 	var gen := WorldGen.new(424242)
 	WorldBuilder.make_environment(self)
 	_clouds = WorldBuilder.build_scenery(gen, self)
-	for n in gen.nodes:
-		add_child(WorldBuilder.make_resource_node(n))
+	_chunks = ChunkWorld.new()
+	_chunks.setup(gen)
+	add_child(_chunks)
+	_chunks.load_now(Vector3.ZERO, 2)
 	for k in 3:
 		var stick := Stickman.new()
 		stick.position = Vector3(-2 + k * 2.2, gen.ground_y(-2 + k * 2.2, 2), 2)
@@ -78,6 +81,7 @@ func _process(delta: float) -> void:
 	var r := 30.0
 	_cam.position = Vector3(cos(_t) * r, 11.0 + sin(_t * 2.0), sin(_t) * r)
 	_cam.look_at(Vector3(0, 2.5, 0))
+	_chunks.update_focus(Vector3.ZERO)
 	WorldBuilder.drift_clouds(_clouds, delta)
 
 

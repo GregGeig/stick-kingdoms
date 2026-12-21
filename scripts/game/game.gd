@@ -17,7 +17,8 @@ var pause_ui: Control
 
 var _ui_layer: CanvasLayer
 var _clouds: Array = []
-var _nodes := {} # id -> StaticBody3D
+var _nodes := {} # id -> StaticBody3D (only trees/stones in loaded chunks)
+var chunks: ChunkWorld
 var _removed := {} # str(id) -> expiry (client: huge number while removed)
 var _buildings: Array = [] # dicts
 var _building_nodes := {} # id -> Node3D
@@ -38,12 +39,12 @@ func _ready() -> void:
 	_clouds = WorldBuilder.build_scenery(gen, self)
 	for id in data.removed:
 		_removed[str(id)] = 1e18
-	for n in gen.nodes:
-		var body := WorldBuilder.make_resource_node(n)
-		add_child(body)
-		_nodes[int(n.id)] = body
-		if _removed.has(str(n.id)):
-			_set_node_visible(int(n.id), false)
+	# endless world, streamed in chunks around the player
+	chunks = ChunkWorld.new()
+	chunks.name = "Chunks"
+	chunks.setup(gen, _on_chunk_node_added, func(id: int): _nodes.erase(id))
+	add_child(chunks)
+	chunks.load_now(data.me.pos, 2)
 	for b in data.buildings:
 		_add_building(b)
 	for d in data.drops:
@@ -213,7 +214,8 @@ func placement_ok(type: String, pos: Vector3) -> bool:
 
 func _process(delta: float) -> void:
 	_t += delta
-	WorldBuilder.drift_clouds(_clouds, delta)
+	chunks.update_focus(player.global_position)
+	WorldBuilder.drift_clouds(_clouds, delta, player.global_position)
 	# drops bob and spin
 	for id in _drops:
 		var d: Dictionary = _drops[id]
@@ -278,6 +280,12 @@ func _update_hint() -> void:
 
 
 # ================================================================ resource nodes
+
+func _on_chunk_node_added(id: int, body: StaticBody3D) -> void:
+	_nodes[id] = body
+	if _removed.has(str(id)):
+		_set_node_visible(id, false)
+
 
 func _set_node_visible(id: int, alive: bool) -> void:
 	var body: StaticBody3D = _nodes.get(id)

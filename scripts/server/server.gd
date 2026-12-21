@@ -12,6 +12,7 @@ const COWS := 14
 const CHICKENS := 18
 const TICK := 0.1
 const ANIMAL_VIEW := 90.0
+const ANIMAL_RELOCATE := 170.0 # animals farther than this from every player get moved
 const SHADOW_BASE := 3 # enemies alive per kingdom at night...
 const SHADOW_PER_PLAYER := 3 # ...plus this many per player online
 const SHADOW_MAX := 15
@@ -343,7 +344,7 @@ func player_state(peer: int, pos: Vector3, rot: float, moving: float) -> void:
 	if s.is_empty() or s.pin == "":
 		return
 	var gen: WorldGen = runtime[s.pin].gen
-	s.pos = gen.clamp_to_world(pos)
+	s.pos = pos
 	s.rot = rot
 	s.moving = moving
 	var held := _held(peer)
@@ -407,9 +408,9 @@ func _hit_node(peer: int, id: int) -> void:
 	var k: Dictionary = kingdoms[s.pin]
 	var rt: Dictionary = runtime[s.pin]
 	var gen: WorldGen = rt.gen
-	if id < 0 or id >= gen.nodes.size():
+	var node: Dictionary = gen.node_by_id(id)
+	if node.is_empty():
 		return
-	var node: Dictionary = gen.nodes[id]
 	if k.removed.has(str(id)) and float(k.removed[str(id)]) > Time.get_unix_time_from_system():
 		return
 	if s.pos.distance_to(node.pos) > Items.REACH + 2.0:
@@ -539,8 +540,6 @@ func can_place(pin: String, type: String, pos: Vector3) -> bool:
 
 ## Shared with the client for the green/red ghost preview.
 static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, type: String, pos: Vector3) -> bool:
-	if absf(pos.x) > WorldGen.PLAY_LIMIT - 4 or absf(pos.z) > WorldGen.PLAY_LIMIT - 4:
-		return false
 	var r: float = Items.def(type).get("radius", 1.0)
 	var flat := Vector2(pos.x, pos.z)
 	for b in buildings:
@@ -548,7 +547,7 @@ static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, t
 		if flat.distance_to(Vector2(b.x, b.z)) < r + br:
 			return false
 	var now := Time.get_unix_time_from_system()
-	for n in gen.nodes:
+	for n in gen.nodes_near(pos, r + 1.0):
 		if removed.has(str(n.id)) and float(removed[str(n.id)]) > now:
 			continue
 		if flat.distance_to(Vector2(n.pos.x, n.pos.z)) < r + 0.7:
@@ -607,10 +606,14 @@ func eat(peer: int, slot: int) -> void:
 func _spawn_animal(pin: String, type: String) -> void:
 	var rt: Dictionary = runtime[pin]
 	var gen: WorldGen = rt.gen
-	var p := gen.random_open_point(rng, 110.0)
-	if p.length() < 8.0:
-		p += Vector3(12, 0, 12)
-		p.y = gen.ground_y(p.x, p.z)
+	# the world is endless: animals live around the players (or around spawn)
+	var center := Vector3.ZERO
+	if not rt.peers.is_empty():
+		var peers: Array = rt.peers.keys()
+		center = sessions[peers[rng.randi() % peers.size()]].pos
+	var p := gen.random_open_point(rng, 90.0, center)
+	if p.distance_to(center) < 8.0:
+		p = gen.random_open_point(rng, 90.0, center + Vector3(20, 0, 20))
 	var id: int = rt.next_animal
 	rt.next_animal += 1
 	rt.animals[id] = {"type": type, "pos": p, "target": p, "rot": rng.randf() * TAU, "hp": Items.ANIMALS[type].hp, "wait": rng.randf_range(0, 4), "flee": 0.0, "sound": rng.randf_range(5, 20)}
@@ -636,7 +639,7 @@ func _hit_animal(peer: int, id: int) -> void:
 		var back: Vector3 = a.pos - s.pos
 		back.y = 0
 		if back.length() > 0.01:
-			a.pos = rt.gen.clamp_to_world(a.pos + back.normalized() * 1.2)
+			a.pos = a.pos + back.normalized() * 1.2
 		a.bite_cd = maxf(a.bite_cd, 0.8)
 		if a.hp <= 0:
 			rt.animals.erase(id)
@@ -653,7 +656,7 @@ func _hit_animal(peer: int, id: int) -> void:
 	var away: Vector3 = (a.pos - s.pos)
 	away.y = 0
 	away = away.normalized() if away.length() > 0.01 else Vector3.FORWARD
-	a.target = rt.gen.clamp_to_world(a.pos + away * 12.0)
+	a.target = a.pos + away * 12.0
 	a.flee = 3.0
 	a.wait = 0.0
 	if a.hp <= 0:
@@ -668,9 +671,25 @@ func _tick_animals(pin: String, dt: float) -> void:
 	var rt: Dictionary = runtime[pin]
 	var gen: WorldGen = rt.gen
 	var list: Array = []
+	var player_pos: Array = []
+	for p in rt.peers:
+		player_pos.append(sessions[p].pos)
 	for id in rt.animals:
 		var a: Dictionary = rt.animals[id]
 		var moving := 0.0
+		# endless world: cows and chickens far from every player move to a new spot near one
+		if a.type != "shadow" and not player_pos.is_empty() and rng.randf() < 0.05:
+			var far := true
+			for pp in player_pos:
+				if pp.distance_to(a.pos) < ANIMAL_RELOCATE:
+					far = false
+					break
+			if far:
+				var center: Vector3 = player_pos[rng.randi() % player_pos.size()]
+				var ang := rng.randf() * TAU
+				var np := gen.random_open_point(rng, 15.0, center + Vector3(cos(ang), 0, sin(ang)) * rng.randf_range(ANIMAL_VIEW, ANIMAL_VIEW + 30.0))
+				a.pos = np
+				a.target = np
 		if a.type == "shadow":
 			moving = _tick_shadow(pin, a, dt)
 		elif a.wait > 0.0:
@@ -681,8 +700,8 @@ func _tick_animals(pin: String, dt: float) -> void:
 			if to.length() < 0.3:
 				a.wait = rng.randf_range(2.0, 7.0)
 				var tp: Vector3 = a.pos + Vector3(rng.randf_range(-10, 10), 0, rng.randf_range(-10, 10))
-				a.target = gen.clamp_to_world(tp)
-				if Vector2(a.target.x, a.target.z).distance_to(WorldGen.MOUNTAIN) < 28.0:
+				a.target = tp
+				if gen.is_rough(tp.x, tp.z):
 					a.target = a.pos
 			else:
 				var spd: float = Items.ANIMALS[a.type].speed * (2.3 if a.flee > 0.0 else 1.0)
@@ -805,7 +824,7 @@ func _spawn_shadow(pin: String) -> void:
 	for attempt in 12:
 		var ang := rng.randf() * TAU
 		var r := rng.randf_range(18.0, 30.0)
-		var p := gen.clamp_to_world(target_pos + Vector3(cos(ang) * r, 0, sin(ang) * r))
+		var p := target_pos + Vector3(cos(ang) * r, 0, sin(ang) * r)
 		p.y = gen.ground_y(p.x, p.z)
 		if _blocked(pin, p):
 			continue
@@ -873,7 +892,7 @@ func _tick_shadow(pin: String, a: Dictionary, dt: float) -> float:
 		# lurk around
 		if a.pos.distance_to(a.target) < 0.5 or a.wait <= 0.0:
 			a.wait = rng.randf_range(3.0, 6.0)
-			a.target = gen.clamp_to_world(a.pos + Vector3(rng.randf_range(-8, 8), 0, rng.randf_range(-8, 8)))
+			a.target = a.pos + Vector3(rng.randf_range(-8, 8), 0, rng.randf_range(-8, 8))
 		a.wait -= dt
 		goal = a.target
 		spd *= 0.45

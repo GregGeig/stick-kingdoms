@@ -86,6 +86,9 @@ salted and hashed.
 
 ## Rules
 
+- The world is endless. It is generated from the kingdom's seed in 32 m chunks, and only the
+  chunks around you (about 220 m) are built; the rest appears as you walk. Cows and chickens
+  follow the players around.
 - You start with an axe and a pickaxe. A tree or stone takes 4 hits with the right tool, or 10 by
   hand, and drops 1 wood or 1 stone. Harvested trees and stones grow back after 5 minutes.
 - Axes and pickaxes break after 20 trees or stones. Swords break after 50 hits.
@@ -110,7 +113,8 @@ salted and hashed.
 ```
 scripts/autoload/  settings, lang (EN/DE), audio, net (all RPCs)
 scripts/server/    authoritative server: accounts, kingdoms, inventories, animals, persistence
-scripts/world/     deterministic world generation (shared by server and client) and visuals
+scripts/world/     endless deterministic world generation (shared by server and client), chunk
+                   streaming (chunk_world.gd) and visuals
 scripts/models/    procedural meshes and the animated stick man
 scripts/game/      client game scene and local player controller
 scripts/ui/        theme, main menu, HUD, inventory/crafting, settings

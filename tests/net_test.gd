@@ -59,6 +59,7 @@ func _ready() -> void:
 	Net.c_craft.rpc_id(1, "sword")
 	await get_tree().create_timer(0.3).timeout
 	_check(Items.count(Net.inventory, "sword") == 1, "crafted sword near station")
+	_infinite_world_checks()
 	await _night_test()
 	print("ALL TESTS PASSED")
 	get_tree().quit(0)
@@ -81,11 +82,30 @@ func _free_spot() -> Vector3:
 	return Vector3.ZERO
 
 
+## Trees and stones around spawn, nearest first.
+func _nodes_by_distance() -> Array:
+	var list := gen.nodes_near(Vector3.ZERO, 120.0)
+	list.sort_custom(func(a, b): return a.pos.length() < b.pos.length())
+	return list
+
+
+## The world is endless: far-away chunks generate on demand, the same way every time,
+## and a node can be found again from its id alone.
+func _infinite_world_checks() -> void:
+	for spot in [Vector3(5000, 0, -7000), Vector3(-123456, 0, 98765)]:
+		var near := gen.nodes_near(spot, 60.0)
+		_check(near.size() > 0, "trees/stones far away at %s (%d)" % [spot, near.size()])
+		var again := WorldGen.new(gen.seed_value).nodes_near(spot, 60.0)
+		_check(again.size() == near.size() and again[0].id == near[0].id and again[0].pos == near[0].pos, "far chunk is deterministic")
+		_check(gen.node_by_id(near[0].id).pos == near[0].pos, "node found from its id")
+		_check(absf(gen.ground_y(spot.x, spot.z)) < 80.0, "ground exists far away")
+
+
 func _harvest(type: String, count: int, slot: int) -> void:
 	Net.c_select.rpc_id(1, slot)
 	await Net.inventory_changed
 	var done := 0
-	for n in gen.nodes:
+	for n in _nodes_by_distance():
 		if done >= count:
 			break
 		if n.type != type:
@@ -172,7 +192,7 @@ func _harvest_more(type: String, count: int, slot: int) -> void:
 	Net.c_select.rpc_id(1, slot)
 	await get_tree().create_timer(0.2).timeout
 	var done := 0
-	for n in gen.nodes.slice(40):
+	for n in _nodes_by_distance().slice(40):
 		if done >= count:
 			break
 		if n.type != type:

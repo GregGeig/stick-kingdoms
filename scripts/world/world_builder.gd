@@ -13,6 +13,9 @@ const SNOW_SHADE := Color(0.72, 0.8, 0.95)
 const SKY_TOP := Color(0.2, 0.36, 0.68)
 const SKY_HORIZON := Color(0.66, 0.76, 0.9)
 const FOG_DAY := Color(0.66, 0.74, 0.86)
+const CLOUD_SPAN := 240.0
+## Distance where the streamed world ends; depth fog fully hides the edge before it.
+const VIEW_DISTANCE := 7 * WorldGen.CHUNK_SIZE
 
 
 ## Returns {env, sky, sun, moon} so the game can animate day and night.
@@ -33,7 +36,12 @@ static func make_environment(parent: Node) -> Dictionary:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = FOG_DAY
-	env.fog_density = 0.004
+	# depth fog that is fully opaque just before the edge of the loaded chunks
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_density = 1.0
+	env.fog_depth_begin = 60.0
+	env.fog_depth_end = VIEW_DISTANCE - WorldGen.CHUNK_SIZE * 1.2
+	env.fog_depth_curve = 1.4
 	env.fog_sky_affect = 0.2
 	env.ssao_enabled = true
 	env.ssao_intensity = 1.2
@@ -57,18 +65,68 @@ static func make_environment(parent: Node) -> Dictionary:
 	return {"env": env, "sky": sky_mat, "sun": sun, "moon": moon}
 
 
-static func build_terrain(gen: WorldGen) -> StaticBody3D:
+static var _noise_cache := {} # seed -> [path noise, shade noise]
+
+
+static func _colour_noises(gen: WorldGen) -> Array:
+	if not _noise_cache.has(gen.seed_value):
+		var path_noise := FastNoiseLite.new()
+		path_noise.seed = gen.seed_value + 5
+		path_noise.frequency = 0.03
+		var shade_noise := FastNoiseLite.new()
+		shade_noise.seed = gen.seed_value + 6
+		shade_noise.frequency = 0.06
+		_noise_cache[gen.seed_value] = [path_noise, shade_noise]
+	return _noise_cache[gen.seed_value]
+
+
+## Terrain heights of one chunk on its grid plus a one-cell border (for normals), so the
+## mesh, the grass and the normals all reuse one set of samples.
+class ChunkHeights:
+	const W := WorldGen.CHUNK + 3
+	var hs := PackedFloat32Array()
+	var i0: int
+	var j0: int
+
+	func _init(gen: WorldGen, c: Vector2i) -> void:
+		i0 = c.x * WorldGen.CHUNK
+		j0 = c.y * WorldGen.CHUNK
+		hs.resize(W * W)
+		for j in W:
+			for i in W:
+				hs[j * W + i] = gen.vertex_height(i0 + i - 1, j0 + j - 1)
+
+	## Height of local grid vertex (i, j), i and j in -1..CHUNK+1.
+	func at(i: int, j: int) -> float:
+		return hs[(j + 1) * W + (i + 1)]
+
+	## Same triangulation as WorldGen.ground_y, for points inside this chunk.
+	func ground(x: float, z: float) -> float:
+		var gx := x / WorldGen.CELL - i0
+		var gz := z / WorldGen.CELL - j0
+		var i := clampi(int(floor(gx)), 0, WorldGen.CHUNK - 1)
+		var j := clampi(int(floor(gz)), 0, WorldGen.CHUNK - 1)
+		var fx := gx - i
+		var fz := gz - j
+		var a := at(i, j)
+		var b := at(i + 1, j)
+		var c := at(i, j + 1)
+		var d := at(i + 1, j + 1)
+		if fx >= fz:
+			return a + (b - a) * fx + (d - b) * fz
+		return a + (c - a) * fz + (d - c) * fx
+
+	func normal(i: int, j: int) -> Vector3:
+		return Vector3(at(i - 1, j) - at(i + 1, j), 2.0 * WorldGen.CELL, at(i, j - 1) - at(i, j + 1)).normalized()
+
+
+## Ground mesh + collision of one chunk. Vertices on chunk borders get the same height,
+## normal and colour from both sides, so neighbouring chunks join seamlessly.
+static func build_chunk_terrain(gen: WorldGen, ch: ChunkHeights) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.set_meta("kind", "ground")
-	var path_noise := FastNoiseLite.new()
-	path_noise.seed = gen.seed_value + 5
-	path_noise.frequency = 0.03
-	var shade_noise := FastNoiseLite.new()
-	shade_noise.seed = gen.seed_value + 6
-	shade_noise.frequency = 0.06
-	# one shared vertex per grid point with its own colour and a smooth normal, so the
-	# ground reads as soft rolling hills instead of flat-shaded facets
-	var n := WorldGen.N
+	var nz: Array = _colour_noises(gen)
+	var n := WorldGen.CHUNK
 	var row := n + 1
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -78,14 +136,12 @@ static func build_terrain(gen: WorldGen) -> StaticBody3D:
 	colors.resize(row * row)
 	for j in row:
 		for i in row:
-			var v := _v(gen, i, j)
-			var nx := gen.vertex_height(i - 1, j) - gen.vertex_height(i + 1, j)
-			var nz := gen.vertex_height(i, j - 1) - gen.vertex_height(i, j + 1)
-			var nrm := Vector3(nx, 2.0 * WorldGen.CELL, nz).normalized()
+			var v := Vector3((ch.i0 + i) * WorldGen.CELL, ch.at(i, j), (ch.j0 + j) * WorldGen.CELL)
+			var nrm := ch.normal(i, j)
 			var k := j * row + i
 			verts[k] = v
 			normals[k] = nrm
-			colors[k] = _ground_color(gen, v, nrm, path_noise, shade_noise)
+			colors[k] = _ground_color(gen, v, nrm, nz[0], nz[1])
 	var idx := PackedInt32Array()
 	idx.resize(n * n * 6)
 	var wi := 0
@@ -96,9 +152,13 @@ static func build_terrain(gen: WorldGen) -> StaticBody3D:
 			var c := a + row
 			var d := c + 1
 			# same split as WorldGen.ground_y: (a, b, d) and (a, d, c)
-			for q in [a, b, d, a, d, c]:
-				idx[wi] = q
-				wi += 1
+			idx[wi] = a
+			idx[wi + 1] = b
+			idx[wi + 2] = d
+			idx[wi + 3] = a
+			idx[wi + 4] = d
+			idx[wi + 5] = c
+			wi += 6
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -114,20 +174,7 @@ static func build_terrain(gen: WorldGen) -> StaticBody3D:
 	var cs := CollisionShape3D.new()
 	cs.shape = mesh.create_trimesh_shape()
 	body.add_child(cs)
-	# invisible walls at the edge of the playable area
-	var lim := WorldGen.PLAY_LIMIT + 1.0
-	for w in [[Vector3(lim, 20, 0), Vector3(1, 80, lim * 2)], [Vector3(-lim, 20, 0), Vector3(1, 80, lim * 2)], [Vector3(0, 20, lim), Vector3(lim * 2, 80, 1)], [Vector3(0, 20, -lim), Vector3(lim * 2, 80, 1)]]:
-		var wc := CollisionShape3D.new()
-		var bs := BoxShape3D.new()
-		bs.size = w[1]
-		wc.shape = bs
-		wc.position = w[0]
-		body.add_child(wc)
 	return body
-
-
-static func _v(gen: WorldGen, i: int, j: int) -> Vector3:
-	return Vector3(-WorldGen.HALF + i * WorldGen.CELL, gen.vertex_height(i, j), -WorldGen.HALF + j * WorldGen.CELL)
 
 
 static var _terrain_mat: StandardMaterial3D
@@ -195,7 +242,7 @@ static func _ground_color(gen: WorldGen, v: Vector3, nrm: Vector3, pn: FastNoise
 	col = col.lerp(DIRT.lerp(DIRT.darkened(0.12), clampf(sh + 0.5, 0.0, 1.0)), path)
 	# bare earth on steep slopes, rock higher up
 	col = col.lerp(CLIFF.lerp(DIRT_DARK, clampf(sh + 0.5, 0.0, 1.0)), smoothstep(0.25, 0.45, steep))
-	col = col.lerp(ROCK, clampf((v.y - 12.0) / 6.0, 0.0, 1.0) * 0.8)
+	col = col.lerp(ROCK, clampf((v.y - 8.0) / 5.0, 0.0, 1.0) * 0.8)
 	# snow (snowy biome or high up), slightly blue in the hollows
 	var snow := gen.snow_at(v.x, v.z, v.y) * (1.0 - smoothstep(0.55, 0.8, steep))
 	col = col.lerp(SNOW.lerp(SNOW_SHADE, clampf(-sh, 0.0, 1.0)), snow)
@@ -230,29 +277,33 @@ static func make_resource_node(n: Dictionary) -> StaticBody3D:
 	return body
 
 
+## Clouds (returned so the caller can drift them along with the player). The ground,
+## trees and stones are streamed in chunks by ChunkWorld.
 static func build_scenery(gen: WorldGen, parent: Node3D) -> Array:
-	parent.add_child(build_terrain(gen))
-	_add_grass(gen, parent)
-	for p in gen.pebbles:
-		var mi := MeshBuilder.mesh_instance(Models.pebble_mesh(int(p.seed) % 3), false)
-		mi.position = p.pos
-		mi.rotation.y = p.rot
-		mi.scale = Vector3.ONE * p.scale
-		parent.add_child(mi)
-	# clouds (returned so the caller can drift them)
 	var clouds: Array = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = gen.seed_value
 	for k in 30:
 		var c := MeshBuilder.mesh_instance(Models.cloud_mesh(k % 5), false)
-		c.position = Vector3(rng.randf_range(-220, 220), rng.randf_range(38, 60), rng.randf_range(-220, 220))
+		c.position = Vector3(rng.randf_range(-CLOUD_SPAN, CLOUD_SPAN), rng.randf_range(38, 60), rng.randf_range(-CLOUD_SPAN, CLOUD_SPAN))
 		c.rotation.y = rng.randf() * TAU
 		parent.add_child(c)
 		clouds.append(c)
 	return clouds
 
 
+## Decorative pebbles of one chunk.
+static func build_chunk_pebbles(gen: WorldGen, c: Vector2i, parent: Node3D) -> void:
+	for p in gen.chunk_pebbles(c):
+		var mi := MeshBuilder.mesh_instance(Models.pebble_mesh(int(p.seed) % 3), false)
+		mi.position = p.pos
+		mi.rotation.y = p.rot
+		mi.scale = Vector3.ONE * p.scale
+		parent.add_child(mi)
+
+
 static var _grass_mat: StandardMaterial3D
+static var _tuft: ArrayMesh
 
 
 ## A small tuft of five curved grass blades (white, tinted per instance).
@@ -282,61 +333,58 @@ static func _tuft_mesh() -> ArrayMesh:
 	return m
 
 
-## Scatters grass tufts on grassy ground in 32 m chunks that fade out with distance.
-static func _add_grass(gen: WorldGen, parent: Node3D) -> void:
-	var tuft := _tuft_mesh()
-	var pn := FastNoiseLite.new()
-	pn.seed = gen.seed_value + 5
-	pn.frequency = 0.03
-	var sn := FastNoiseLite.new()
-	sn.seed = gen.seed_value + 6
-	sn.frequency = 0.06
+## Grass tufts on the grassy parts of one chunk (null if there is no grass).
+static func build_chunk_grass(gen: WorldGen, c: Vector2i, ch: ChunkHeights) -> MultiMeshInstance3D:
+	if _tuft == null:
+		_tuft = _tuft_mesh()
+	var nz: Array = _colour_noises(gen)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = gen.seed_value + 77
-	var chunk := 32.0
-	var per_chunk := 700
-	var cx := -WorldGen.PLAY_LIMIT
-	while cx < WorldGen.PLAY_LIMIT:
-		var cz := -WorldGen.PLAY_LIMIT
-		while cz < WorldGen.PLAY_LIMIT:
-			var xfs: Array = []
-			var cols: Array = []
-			for k in per_chunk:
-				var x := cx + rng.randf() * chunk
-				var z := cz + rng.randf() * chunk
-				var y := gen.ground_y(x, z)
-				var e := 0.6
-				var nrm := Vector3(gen.ground_y(x - e, z) - gen.ground_y(x + e, z), 2.0 * e, gen.ground_y(x, z - e) - gen.ground_y(x, z + e)).normalized()
-				var col := _ground_color(gen, Vector3(x, y, z), nrm, pn, sn)
-				# only on green grass (not on paths, cliffs or snow)
-				if col.g < col.r + 0.12 or col.g < col.b + 0.12:
-					continue
-				var s := rng.randf_range(0.7, 1.4)
-				xfs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.3), s)), Vector3(x - cx, y - 0.02, z - cz)))
-				cols.append(col.lightened(rng.randf_range(0.0, 0.18)))
-			if not xfs.is_empty():
-				var mm := MultiMesh.new()
-				mm.transform_format = MultiMesh.TRANSFORM_3D
-				mm.use_colors = true
-				mm.mesh = tuft
-				mm.instance_count = xfs.size()
-				for k in xfs.size():
-					mm.set_instance_transform(k, xfs[k])
-					mm.set_instance_color(k, cols[k])
-				var mmi := MultiMeshInstance3D.new()
-				mmi.multimesh = mm
-				mmi.position = Vector3(cx, 0, cz)
-				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				mmi.visibility_range_end = 75.0
-				mmi.visibility_range_end_margin = 10.0
-				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-				parent.add_child(mmi)
-			cz += chunk
-		cx += chunk
+	rng.seed = (gen.seed_value * 31 + c.x * 7919) ^ (c.y * 104729) ^ 77
+	var size := WorldGen.CHUNK_SIZE
+	var cx := c.x * size
+	var cz := c.y * size
+	var xfs: Array = []
+	var cols: Array = []
+	for k in 700:
+		var x := cx + rng.randf() * size
+		var z := cz + rng.randf() * size
+		var rot := rng.randf() * TAU
+		var s := rng.randf_range(0.7, 1.4)
+		var sy := rng.randf_range(0.8, 1.3)
+		var light := rng.randf_range(0.0, 0.18)
+		var y := ch.ground(x, z)
+		var gi := clampi(int(round(x / WorldGen.CELL)) - ch.i0, 0, WorldGen.CHUNK)
+		var gj := clampi(int(round(z / WorldGen.CELL)) - ch.j0, 0, WorldGen.CHUNK)
+		var col := _ground_color(gen, Vector3(x, y, z), ch.normal(gi, gj), nz[0], nz[1])
+		# only on green grass (not on paths, cliffs or snow)
+		if col.g < col.r + 0.12 or col.g < col.b + 0.12:
+			continue
+		xfs.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s * sy, s)), Vector3(x - cx, y - 0.02, z - cz)))
+		cols.append(col.lightened(light))
+	if xfs.is_empty():
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _tuft
+	mm.instance_count = xfs.size()
+	for k in xfs.size():
+		mm.set_instance_transform(k, xfs[k])
+		mm.set_instance_color(k, cols[k])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.position = Vector3(cx, 0, cz)
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 75.0
+	mmi.visibility_range_end_margin = 10.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	return mmi
 
 
-static func drift_clouds(clouds: Array, delta: float) -> void:
+## Clouds drift east and wrap around the given centre (the player), so the sky stays
+## full however far you walk.
+static func drift_clouds(clouds: Array, delta: float, center: Vector3 = Vector3.ZERO) -> void:
 	for c in clouds:
 		c.position.x += delta * 1.5
-		if c.position.x > 240:
-			c.position.x = -240
+		c.position.x = center.x + wrapf(c.position.x - center.x, -CLOUD_SPAN, CLOUD_SPAN)
+		c.position.z = center.z + wrapf(c.position.z - center.z, -CLOUD_SPAN, CLOUD_SPAN)

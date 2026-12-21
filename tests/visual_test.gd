@@ -39,7 +39,9 @@ func _ready() -> void:
 	for type in ["tree", "stone"]:
 		var want := 7 if type == "tree" else 2
 		Net.c_select.rpc_id(1, 0 if type == "tree" else 1)
-		for n in gen.nodes:
+		var near := gen.nodes_near(Vector3.ZERO, 120.0)
+		near.sort_custom(func(a, b): return a.pos.length() < b.pos.length())
+		for n in near:
 			if want <= 0:
 				break
 			if n.type != type:
@@ -93,6 +95,25 @@ func _ready() -> void:
 	await get_tree().create_timer(0.8).timeout
 	_shot("7c_station")
 	game._toggle_inventory()
+	# streaming: race 600 m east (much faster than sprinting) and record frame hitches
+	var worst := 0.0
+	var frames := 0
+	var t0 := Time.get_ticks_msec()
+	var from: Vector3 = game.player.global_position
+	while Time.get_ticks_msec() - t0 < 12000:
+		var f := (Time.get_ticks_msec() - t0) / 12000.0
+		var x := from.x + f * 600.0
+		game.player.global_position = Vector3(x, gen.ground_y(x, from.z) + 0.5, from.z)
+		game.player.velocity = Vector3.ZERO
+		await get_tree().process_frame
+		frames += 1
+		if frames > 5:
+			worst = maxf(worst, get_process_delta_time())
+	print("streaming: %d frames in 12 s, worst frame %.0f ms, %d chunks loaded" % [frames, worst * 1000.0, game.chunks.loaded_count()])
+	game.player.yaw = 0.6
+	game.player.pitch = -0.15
+	await get_tree().create_timer(2.0).timeout
+	_shot("9_far_away")
 	game._open_pause()
 	await get_tree().create_timer(0.5).timeout
 	_shot("8_pause")

@@ -86,6 +86,10 @@ func host(port: int = PORT, websocket: bool = false) -> Error:
 func connect_to(address: String) -> Error:
 	close()
 	var addr := address.strip_edges()
+	# an address with a path but no scheme ("host/path" or "//host/path") is a WebSocket
+	# server behind HTTPS, e.g. it220215.cloud.htl-leonding.ac.at/stick-kingdoms
+	if not "://" in addr and "/" in addr:
+		addr = "wss://" + addr.trim_prefix("//")
 	# ws://host:port/path or wss://host/path -> WebSocket (e.g. a server on LeoCloud)
 	if addr.begins_with("ws://") or addr.begins_with("wss://"):
 		var ws := WebSocketMultiplayerPeer.new()
