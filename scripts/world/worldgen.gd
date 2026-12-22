@@ -99,23 +99,34 @@ func ground_y(x: float, z: float) -> float:
 	return a + (c - a) * fz + (d - c) * fx
 
 
-## Lowest terrain height under a building's rotated rectangular footprint, so no corner
-## of the building ever floats above the ground.
-func footprint_y(x: float, z: float, rot: float, half: Vector2) -> float:
+## Lowest (x) and highest (y) terrain height under a building's rotated rectangular footprint.
+func footprint_range(x: float, z: float, rot: float, half: Vector2) -> Vector2:
 	var b := Basis(Vector3.UP, rot)
 	var lo := ground_y(x, z)
-	var nx := maxi(2, int(ceil(half.x / 0.4)))
-	var nz := maxi(2, int(ceil(half.y / 0.4)))
+	var hi := lo
+	# the ground is flat between 1 m grid points, so ~0.5 m steps find its highest point
+	var nx := maxi(2, int(ceil(half.x / 0.5)))
+	var nz := maxi(2, int(ceil(half.y / 0.5)))
 	for a in nx + 1:
 		for c in nz + 1:
 			var off := b * Vector3(lerpf(-half.x, half.x, float(a) / nx), 0, lerpf(-half.y, half.y, float(c) / nz))
-			lo = minf(lo, ground_y(x + off.x, z + off.z))
-	return lo
+			var h := ground_y(x + off.x, z + off.z)
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+	return Vector2(lo, hi)
 
 
-## Height a placed building of this type stands at (its base touches the lowest ground).
+func footprint_y(x: float, z: float, rot: float, half: Vector2) -> float:
+	return footprint_range(x, z, rot, half).x
+
+
+## Height a placed building of this type stands at. Small things touch the lowest ground
+## under them; raised buildings (houses, castles) stand on the highest ground so nothing of
+## them is buried, and get supports down to the ground (Models.add_supports).
 func building_y(type: String, x: float, z: float, rot: float) -> float:
-	return footprint_y(x, z, rot, Items.def(type).get("foot", Vector2(1, 1))) - 0.04
+	var d := Items.def(type)
+	var r := footprint_range(x, z, rot, d.get("foot", Vector2(1, 1)))
+	return r.y + 0.06 if d.get("raised", false) else r.x - 0.04
 
 
 ## True where it is too high or steep for trees, stones and animals (or inside a cave).

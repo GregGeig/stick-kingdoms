@@ -29,7 +29,13 @@ const DEFS := {
 	"cooked_beef": {"kind": "food", "stack": 16, "food": 40},
 	"raw_chicken": {"kind": "food", "stack": 16, "food": 4, "cooks_to": "cooked_chicken"},
 	"cooked_chicken": {"kind": "food", "stack": 16, "food": 25},
-	"house": {"kind": "placeable", "stack": 4, "radius": 3.6, "foot": Vector2(2.3, 2.3)},
+	# raised: stands on the highest ground under it, with supports down to the ground below.
+	# slope: the most the ground under it may rise and fall (metres).
+	"house": {"kind": "placeable", "stack": 4, "radius": 3.6, "foot": Vector2(2.4, 2.4), "raised": true, "slope": 2.6},
+	# A castle is placed as a see-through building site. Players bring build_cost to it
+	# (E) and it turns solid once everything has arrived. Trees and stones under it vanish.
+	"castle": {"kind": "placeable", "stack": 1, "radius": 9.6, "foot": Vector2(8.7, 8.7), "raised": true, "slope": 4.0, "clears": true,
+		"build_cost": {"stone": 300, "wood": 150, "iron": 20, "gold": 3, "diamond": 5}},
 	"workbench": {"kind": "placeable", "stack": 4, "radius": 1.6, "foot": Vector2(0.95, 0.5)},
 	"campfire": {"kind": "placeable", "stack": 4, "radius": 1.1, "foot": Vector2(0.9, 0.9)},
 }
@@ -37,6 +43,7 @@ const DEFS := {
 # Order = order shown in the crafting list.
 const RECIPES := [
 	{"id": "house", "cost": {"stone": 2, "wood": 4}, "station": false},
+	{"id": "castle", "cost": {}, "station": false},
 	{"id": "workbench", "cost": {"stone": 6, "wood": 1}, "station": false},
 	{"id": "campfire", "cost": {"wood": 3}, "station": false},
 	{"id": "sword", "cost": {"stone": 2, "wood": 1}, "station": true},
@@ -111,6 +118,20 @@ static func pick_ore(roll: float) -> String:
 		if roll < acc:
 			return o
 	return ORES[0]
+
+
+## How far a player may be from a building site's centre to bring materials to it.
+const SITE_RANGE := 12.5
+
+
+## True for a finished building; a castle site is unfinished until all of build_cost arrived.
+static func building_done(b: Dictionary) -> bool:
+	var cost: Dictionary = def(String(b.type)).get("build_cost", {})
+	var got: Dictionary = b.get("got", {})
+	for item in cost:
+		if int(got.get(item, 0)) < int(cost[item]):
+			return false
+	return true
 
 
 static func def(id: String) -> Dictionary:

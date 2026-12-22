@@ -429,9 +429,10 @@ static func house() -> StaticBody3D:
 				mb.add(MeshBuilder.cyl(log_r, log_r, seg, 6), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(sx * (door_w / 2 + seg / 2), y, -d / 2)), col)
 		else:
 			mb.add(MeshBuilder.cyl(log_r, log_r, w + 0.5, 6), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(0, y, -d / 2)), col)
-	# stone foundation that reaches down into the ground (hides gaps on slopes)
-	mb.add(MeshBuilder.box(Vector3(w + 0.7, 1.4, d + 0.7)), Transform3D(Basis(), Vector3(0, -0.62, 0)), STONE_DARK, 0.1, 0.05)
-	mb.add(MeshBuilder.box(Vector3(w + 0.2, 0.06, d + 0.2)), Transform3D(Basis(), Vector3(0, 0.08, 0)), WOOD_DARK, 0.05)
+	# plank deck the house stands on (supports below it come from add_supports)
+	mb.add(MeshBuilder.box(Vector3(w + 0.8, 0.22, d + 0.8)), Transform3D(Basis(), Vector3(0, -0.04, 0)), WOOD_DARK, 0.04)
+	for k in 9:
+		mb.add(MeshBuilder.box(Vector3(0.05, 0.02, d + 0.7)), Transform3D(Basis(), Vector3(-w / 2 - 0.2 + k * (w + 0.4) / 8.0, 0.075, 0)), WOOD_DARK.darkened(0.25), 0.0)
 	# windows (dark glass + frame)
 	for sx in [-w / 2, w / 2]:
 		mb.add(MeshBuilder.box(Vector3(0.12, 0.9, 1.3)), Transform3D(Basis(), Vector3(sx, 1.4, 0)), Color(0.2, 0.25, 0.3), 0.02)
@@ -464,7 +465,235 @@ static func house() -> StaticBody3D:
 	_add_box_col(root, Vector3(seg_w, wall_h, 0.36), Vector3(door_w / 2 + seg_w / 2, wall_h / 2, -d / 2))
 	_add_box_col(root, Vector3(door_w, wall_h - door_h, 0.36), Vector3(0, door_h + (wall_h - door_h) / 2, -d / 2))
 	_add_box_col(root, Vector3(w + 0.6, 0.4, d + 0.6), Vector3(0, wall_h + 0.5, 0))
+	_add_box_col(root, Vector3(w + 0.8, 0.22, d + 0.8), Vector3(0, -0.04, 0))
 	return root
+
+
+const CASTLE_STONE := Color(0.66, 0.64, 0.6)
+const CASTLE_STONE_DARK := Color(0.5, 0.49, 0.47)
+const CASTLE_ROOF := Color(0.6, 0.17, 0.14)
+const CASTLE_HALF := 8.0 # walls run along +-8 m
+const CASTLE_GATE_W := 3.2
+static var _castle_mesh: ArrayMesh
+
+
+## A stone castle: four walls with battlements, round corner towers with red roofs,
+## a keep with flags, and an open gate in the front (-z) wall.
+static func castle() -> StaticBody3D:
+	var root := StaticBody3D.new()
+	var hw := CASTLE_HALF
+	var wall_h := 5.0
+	var wall_t := 1.0
+	var gate_w := CASTLE_GATE_W
+	var gate_h := 3.7
+	var tower_r := 1.7
+	var tower_h := 7.6
+	var keep := Vector3(6.0, 9.0, 5.0)
+	var keep_z := 3.6
+	if _castle_mesh == null:
+		var mb := MeshBuilder.new(41)
+		# courtyard
+		mb.add(MeshBuilder.box(Vector3(hw * 2, 0.1, hw * 2)), Transform3D(Basis(), Vector3(0, 0.03, 0)), Color(0.62, 0.58, 0.5), 0.05)
+		# walls (front split around the gate)
+		var seg := (hw * 2 - gate_w) / 2.0
+		var walls := [
+			[Vector3(hw * 2, wall_h, wall_t), Vector3(0, wall_h / 2, hw)],
+			[Vector3(wall_t, wall_h, hw * 2), Vector3(-hw, wall_h / 2, 0)],
+			[Vector3(wall_t, wall_h, hw * 2), Vector3(hw, wall_h / 2, 0)],
+			[Vector3(seg, wall_h, wall_t), Vector3(-(gate_w / 2 + seg / 2), wall_h / 2, -hw)],
+			[Vector3(seg, wall_h, wall_t), Vector3(gate_w / 2 + seg / 2, wall_h / 2, -hw)],
+			[Vector3(gate_w, wall_h - gate_h, wall_t), Vector3(0, gate_h + (wall_h - gate_h) / 2, -hw)],
+		]
+		for w in walls:
+			mb.add(MeshBuilder.box(w[0]), Transform3D(Basis(), w[1]), CASTLE_STONE, 0.04)
+		# stone courses so the walls don't look flat
+		for side in 4:
+			var b := Basis(Vector3.UP, side * PI / 2)
+			for y in [1.2, 2.4, 3.6]:
+				mb.add(MeshBuilder.box(Vector3(hw * 2 - 0.4, 0.07, wall_t + 0.06)), Transform3D(b, b * Vector3(0, y, hw)), CASTLE_STONE_DARK, 0.0)
+		# battlements along every wall top
+		for side in 4:
+			var b := Basis(Vector3.UP, side * PI / 2)
+			for k in 11:
+				var x := -hw + 1.0 + k * (hw * 2 - 2.0) / 10.0
+				mb.add(MeshBuilder.box(Vector3(0.7, 0.75, wall_t + 0.1)), Transform3D(b, b * Vector3(x, wall_h + 0.37, hw)), CASTLE_STONE, 0.05)
+		# gate: dark arch frame, open wooden doors, a lowered-up portcullis edge
+		mb.add(MeshBuilder.box(Vector3(gate_w + 0.5, 0.35, wall_t + 0.2)), Transform3D(Basis(), Vector3(0, gate_h + 0.17, -hw)), CASTLE_STONE_DARK, 0.03)
+		for sx in [-1, 1]:
+			mb.add(MeshBuilder.box(Vector3(0.3, gate_h, wall_t + 0.2)), Transform3D(Basis(), Vector3(sx * (gate_w / 2 + 0.15), gate_h / 2, -hw)), CASTLE_STONE_DARK, 0.03)
+			var door := Basis(Vector3.UP, sx * 1.35)
+			mb.add(MeshBuilder.box(Vector3(gate_w / 2 - 0.1, gate_h - 0.15, 0.14)), Transform3D(door, Vector3(sx * (gate_w / 2 - 0.05), gate_h / 2, -hw + 0.55) + door * Vector3(-sx * (gate_w / 4), 0, 0)), WOOD_DARK, 0.04)
+		for k in 6:
+			mb.add(MeshBuilder.box(Vector3(0.08, 0.5, 0.08)), Transform3D(Basis(), Vector3(-gate_w / 2 + 0.3 + k * (gate_w - 0.6) / 5.0, gate_h - 0.2, -hw - 0.1)), Color(0.25, 0.25, 0.27), 0.0)
+		# corner towers
+		for cx in [-hw, hw]:
+			for cz in [-hw, hw]:
+				mb.add(MeshBuilder.cyl(tower_r, tower_r * 0.94, tower_h, 14), Transform3D(Basis(), Vector3(cx, tower_h / 2, cz)), CASTLE_STONE, 0.04)
+				mb.add(MeshBuilder.cyl(tower_r + 0.3, tower_r + 0.3, 0.6, 14), Transform3D(Basis(), Vector3(cx, tower_h + 0.1, cz)), CASTLE_STONE_DARK, 0.03)
+				mb.add(MeshBuilder.cyl(tower_r + 0.45, 0.0, 3.2, 14), Transform3D(Basis(), Vector3(cx, tower_h + 2.0, cz)), CASTLE_ROOF, 0.04)
+				# arrow slits facing out
+				var out := Vector3(signf(cx), 0, signf(cz)).normalized()
+				for y in [2.5, 5.0]:
+					mb.add(MeshBuilder.box(Vector3(0.16, 0.8, 0.16)), Transform3D(Basis(), Vector3(cx, y, cz) + out * (tower_r - 0.03)), Color(0.12, 0.12, 0.14), 0.0)
+		# keep
+		mb.add(MeshBuilder.box(keep), Transform3D(Basis(), Vector3(0, keep.y / 2, keep_z)), CASTLE_STONE, 0.04)
+		for k in 7:
+			var x := -keep.x / 2 + 0.4 + k * (keep.x - 0.8) / 6.0
+			for zz in [keep_z - keep.z / 2, keep_z + keep.z / 2]:
+				mb.add(MeshBuilder.box(Vector3(0.6, 0.7, 0.5)), Transform3D(Basis(), Vector3(x, keep.y + 0.35, zz)), CASTLE_STONE, 0.05)
+		for k in 5:
+			var z := keep_z - keep.z / 2 + 0.4 + k * (keep.z - 0.8) / 4.0
+			for xx in [-keep.x / 2, keep.x / 2]:
+				mb.add(MeshBuilder.box(Vector3(0.5, 0.7, 0.6)), Transform3D(Basis(), Vector3(xx, keep.y + 0.35, z)), CASTLE_STONE, 0.05)
+		mb.add(MeshBuilder.cyl(1.3, 1.2, 3.0, 12), Transform3D(Basis(), Vector3(0, keep.y + 1.5, keep_z)), CASTLE_STONE, 0.04)
+		mb.add(MeshBuilder.cyl(1.6, 0.0, 2.8, 12), Transform3D(Basis(), Vector3(0, keep.y + 4.4, keep_z)), CASTLE_ROOF, 0.04)
+		# keep door and windows
+		mb.add(MeshBuilder.box(Vector3(1.7, 2.7, 0.12)), Transform3D(Basis(), Vector3(0, 1.35, keep_z - keep.z / 2 - 0.02)), WOOD_DARK, 0.03)
+		for wx in [-1.8, 1.8]:
+			for wy in [4.0, 6.8]:
+				mb.add(MeshBuilder.box(Vector3(0.6, 1.0, 0.1)), Transform3D(Basis(), Vector3(wx, wy, keep_z - keep.z / 2 - 0.02)), Color(0.12, 0.12, 0.14), 0.0)
+		# flags
+		for f in [Vector3(0, keep.y + 5.8, keep_z), Vector3(-hw, tower_h + 3.6, -hw), Vector3(hw, tower_h + 3.6, -hw)]:
+			mb.stick(f, f + Vector3(0, 1.6, 0), 0.04, 0.04, WOOD_DARK)
+			mb.add(MeshBuilder.box(Vector3(1.0, 0.6, 0.04)), Transform3D(Basis(), f + Vector3(0.52, 1.25, 0)), Color(0.2, 0.35, 0.8), 0.03)
+		_castle_mesh = mb.commit()
+	root.add_child(MeshBuilder.mesh_instance(_castle_mesh))
+	var seg_w := (hw * 2 - gate_w) / 2.0
+	_add_box_col(root, Vector3(hw * 2, wall_h, wall_t), Vector3(0, wall_h / 2, hw))
+	_add_box_col(root, Vector3(wall_t, wall_h, hw * 2), Vector3(-hw, wall_h / 2, 0))
+	_add_box_col(root, Vector3(wall_t, wall_h, hw * 2), Vector3(hw, wall_h / 2, 0))
+	_add_box_col(root, Vector3(seg_w, wall_h, wall_t), Vector3(-(gate_w / 2 + seg_w / 2), wall_h / 2, -hw))
+	_add_box_col(root, Vector3(seg_w, wall_h, wall_t), Vector3(gate_w / 2 + seg_w / 2, wall_h / 2, -hw))
+	_add_box_col(root, Vector3(gate_w, wall_h - gate_h, wall_t), Vector3(0, gate_h + (wall_h - gate_h) / 2, -hw))
+	for cx in [-hw, hw]:
+		for cz in [-hw, hw]:
+			_add_box_col(root, Vector3(tower_r * 2, tower_h, tower_r * 2), Vector3(cx, tower_h / 2, cz))
+	_add_box_col(root, keep, Vector3(0, keep.y / 2, keep_z))
+	return root
+
+
+## Supports under a raised building (Items "raised"): it stands on the highest ground under
+## it, so where the ground falls away a house gets wooden posts with braces and a castle a
+## stone base, plus steps from the door/gate down to the ground. Built from the terrain at
+## the building's spot, so call it after positioning. collide = add collision (not for ghosts).
+static func add_supports(body: Node3D, gen: WorldGen, type: String, pos: Vector3, rot: float, collide: bool) -> void:
+	var old := body.get_node_or_null("Supports")
+	if old:
+		body.remove_child(old)
+		old.free()
+	var holder := Node3D.new()
+	holder.name = "Supports"
+	body.add_child(holder)
+	var basis := Basis(Vector3.UP, rot)
+	var gap := func(lx: float, lz: float) -> float:
+		var wp := pos + basis * Vector3(lx, 0, lz)
+		return pos.y - gen.ground_y(wp.x, wp.z)
+	var mb := MeshBuilder.new(61)
+	var cols: Array = [] # [size, position, basis]
+	var door_z: float
+	var step_w: float
+	var top_y: float
+	var col := WOOD_DARK
+	if type == "house":
+		door_z = -2.4
+		step_w = 1.3
+		top_y = 0.07
+		var pts := [-2.25, 0.0, 2.25]
+		var g := {}
+		for x in pts:
+			for z in pts:
+				var h: float = gap.call(x, z)
+				g[Vector2(x, z)] = h
+				if h > 0.12:
+					var len := h + 0.35
+					mb.add(MeshBuilder.box(Vector3(0.26, len, 0.26)), Transform3D(Basis(), Vector3(x, -0.15 - len / 2, z)), WOOD.darkened(0.15), 0.05)
+					cols.append([Vector3(0.26, len, 0.26), Vector3(x, -0.15 - len / 2, z), Basis()])
+		# diagonal braces between neighbouring outer posts that stand tall
+		for z in [-2.25, 2.25]:
+			for k in 2:
+				var a := Vector2(pts[k], z)
+				var b := Vector2(pts[k + 1], z)
+				if g[a] > 0.9 and g[b] > 0.9:
+					var lo := -minf(g[a], g[b]) + 0.2
+					mb.stick(Vector3(a.x, -0.2, z), Vector3(b.x, lo, z), 0.06, 0.06, WOOD_DARK, 5, 0.03)
+		for x in [-2.25, 2.25]:
+			for k in 2:
+				var a := Vector2(x, pts[k])
+				var b := Vector2(x, pts[k + 1])
+				if g[a] > 0.9 and g[b] > 0.9:
+					var lo := -minf(g[a], g[b]) + 0.2
+					mb.stick(Vector3(x, -0.2, a.y), Vector3(x, lo, b.y), 0.06, 0.06, WOOD_DARK, 5, 0.03)
+	elif type == "castle":
+		door_z = -(CASTLE_HALF + 0.7)
+		step_w = CASTLE_GATE_W + 0.4
+		top_y = 0.0
+		col = CASTLE_STONE_DARK
+		var deepest := 0.0
+		for x in [-8.7, -4.35, 0.0, 4.35, 8.7]:
+			for z in [-8.7, -4.35, 0.0, 4.35, 8.7]:
+				deepest = maxf(deepest, gap.call(x, z))
+		var depth := deepest + 0.8
+		mb.add(MeshBuilder.box(Vector3(17.4, depth, 17.4)), Transform3D(Basis(), Vector3(0, -depth / 2, 0)), CASTLE_STONE_DARK, 0.03)
+		for y in range(1, int(depth)):
+			mb.add(MeshBuilder.box(Vector3(17.5, 0.08, 17.5)), Transform3D(Basis(), Vector3(0, -float(y), 0)), CASTLE_STONE_DARK.darkened(0.15), 0.0)
+		cols.append([Vector3(17.4, depth, 17.4), Vector3(0, -depth / 2, 0), Basis()])
+	else:
+		return
+	# steps from the door down to the ground in front of it
+	var drop: float = top_y + gap.call(0.0, door_z - 0.5)
+	if drop > 0.3:
+		var n := int(ceil(drop / 0.25))
+		var rise := drop / n
+		var run := 0.38
+		for k in n:
+			var y := top_y - (k + 1) * rise
+			var depth := drop - (k + 1) * rise + 0.4
+			mb.add(MeshBuilder.box(Vector3(step_w, rise + depth, run)), Transform3D(Basis(), Vector3(0, y + rise / 2 - depth / 2, door_z - (k + 0.5) * run)), col, 0.04)
+		# an invisible ramp to walk on
+		var length := n * run
+		var a := Vector3(0, top_y, door_z)
+		var b := Vector3(0, top_y - drop, door_z - length)
+		var dir := (b - a).normalized()
+		var rb := Basis(Vector3.RIGHT, -atan2(-dir.y, -dir.z))
+		cols.append([Vector3(step_w, 0.2, a.distance_to(b) + 0.3), (a + b) / 2 + rb * Vector3(0, -0.1, 0), rb])
+	if mb.is_empty():
+		return
+	holder.add_child(MeshBuilder.mesh_instance(mb.commit()))
+	if collide:
+		for c in cols:
+			var cs := CollisionShape3D.new()
+			var sh := BoxShape3D.new()
+			sh.size = c[0]
+			cs.shape = sh
+			cs.transform = Transform3D(c[2], c[1])
+			cs.name = "SupportCol"
+			body.add_child(cs)
+
+
+## See-through look of an unfinished building site: no collision, pale blue.
+static func make_site(n: Node) -> void:
+	for c in n.get_children():
+		if c is CollisionShape3D:
+			n.remove_child(c)
+			c.free()
+			continue
+		if c is MeshInstance3D:
+			c.material_override = site_material()
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		make_site(c)
+
+
+static var _site_mat: StandardMaterial3D
+
+
+static func site_material() -> StandardMaterial3D:
+	if _site_mat == null:
+		_site_mat = StandardMaterial3D.new()
+		_site_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_site_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_site_mat.albedo_color = Color(0.55, 0.8, 1.0, 0.28)
+		_site_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _site_mat
 
 
 static func workbench() -> StaticBody3D:
@@ -551,6 +780,8 @@ static func building(type: String) -> StaticBody3D:
 			return workbench()
 		"campfire":
 			return campfire()
+		"castle":
+			return castle()
 	return StaticBody3D.new()
 
 

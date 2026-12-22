@@ -5,7 +5,7 @@ Every asset is either generated in code or free to use:
 
 | Asset | Source |
 |---|---|
-| Stick man, pine trees, rocks, tools, house, tool station, campfire, cows, chickens, terrain, clouds | Generated from primitives in `scripts/models/` and `scripts/world/` |
+| Stick man, pine trees, rocks, tools, house, castle, tool station, campfire, cows, chickens, terrain, clouds | Generated from primitives in `scripts/models/` and `scripts/world/` |
 | Wooden buttons, parchment panels, item icons | Drawn in code (`scripts/ui/`) |
 | Music (medieval lute loop) and all sound effects | Synthesised at startup (`scripts/autoload/audio.gd`) |
 | Font "MedievalSharp" | Google Fonts, SIL Open Font License (`assets/fonts/OFL.txt`) |
@@ -83,7 +83,7 @@ salted and hashed.
 | Mouse | Look around, navigate the inventory |
 | Left click | Attack / mine / place a building (hold to keep swinging) |
 | Right click | Eat food |
-| E | Pick up items / cook raw meat at a campfire / use a tool station |
+| E | Pick up items / cook raw meat at a campfire / use a tool station / bring materials to a castle site |
 | Tab | Inventory (16 slots) and crafting, with your character on the right |
 | 1-5 / mouse wheel | Choose a hotbar slot |
 | R | Rotate the building you're placing |
@@ -103,7 +103,14 @@ salted and hashed.
   the dark. Mined ore grows back after 5 minutes. You can't build inside a cave.
 - Axes and pickaxes break after 20 trees or stones. Swords break after 50 hits.
 - Crafting:
-  - House: 4 wood + 2 stone
+  - House: 4 wood + 2 stone. On a slope it stands on the highest ground under it, on a plank deck
+    with wooden posts (and braces where they get tall) down to the ground, plus steps up to the
+    door.
+  - Castle: free to craft. Place it like a house: it appears as a see-through building site and
+    clears the trees and stones under it. Walk up to it and press **E** to hand over materials
+    (any amount, as often as you like). Once it has 300 stone, 150 wood, 20 iron, 3 gold and
+    5 diamonds it turns into a solid stone castle on a stone base, with towers, a keep and an
+    open gate. Shadow bushes can't get into a finished castle.
   - Tool station: 6 stone + 1 wood
   - Campfire: 3 wood
   - Sword (2 stone + 1 wood), pickaxe (1 stone + 2 wood) and axe (2 wood + 1 stone) can only be
@@ -131,7 +138,8 @@ scripts/ui/        theme, main menu, HUD, inventory/crafting, settings
 tests/             check.tscn (compiles every script), net_test.tscn (plays against a
                    running server), visual_test.tscn (windowed screenshots),
                    grip_test.tscn (close-ups of the held tools), cave_test.tscn (cave pictures
-                   and ore rarity statistics)
+                   and ore rarity statistics), castle_test.tscn (castle, castle site and a
+                   house on stilts)
 ```
 
 To run the tests, start a server first (`--time-scale=8` for the night part of net_test), then:

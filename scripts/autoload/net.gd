@@ -15,6 +15,7 @@ signal node_hit(id: int)
 signal drop_added(id: int, item: String, n: int, pos: Vector3)
 signal drop_removed(id: int)
 signal building_added(data: Dictionary)
+signal building_updated(data: Dictionary)
 signal animals_update(list: Array) # [[id, type, pos, rot, moving, sound], ...]
 signal animal_hit(id: int)
 signal animal_removed(id: int, killed: bool)
@@ -276,6 +277,12 @@ func c_cook(building_id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func c_contribute(building_id: int) -> void:
+	if is_server:
+		server.contribute(multiplayer.get_remote_sender_id(), building_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func c_eat(slot: int) -> void:
 	if is_server:
 		server.eat(multiplayer.get_remote_sender_id(), slot)
@@ -382,6 +389,11 @@ func s_drop_remove(id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func s_building(data: Dictionary) -> void:
 	building_added.emit(data)
+
+
+@rpc("authority", "call_remote", "reliable")
+func s_building_update(data: Dictionary) -> void:
+	building_updated.emit(data)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

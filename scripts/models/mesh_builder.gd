@@ -73,6 +73,10 @@ func tri(a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
 	st.add_vertex(c)
 
 
+func is_empty() -> bool:
+	return _tri_counter == 0
+
+
 func commit() -> ArrayMesh:
 	st.generate_normals()
 	var m := st.commit()

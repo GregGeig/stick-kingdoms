@@ -8,6 +8,9 @@ var gen: WorldGen
 var drops := {}
 
 
+var _placed: Array = [] # buildings this test placed, so new spots don't overlap them
+
+
 func _ready() -> void:
 	Net.remember_login = false
 	Net.drop_added.connect(func(id, item, n, pos): drops[id] = {"item": item, "pos": pos})
@@ -50,6 +53,7 @@ func _ready() -> void:
 	Net.c_place.rpc_id(1, slot, p, 0.0)
 	var b: Dictionary = await Net.building_added
 	_check(b.type == "workbench", "placed workbench")
+	_placed.append(b)
 	# a few metres away is not enough: you have to stand at the station
 	Net.c_state.rpc_id(1, p + Vector3(7, 0, 0), 0.0, 0.0)
 	await get_tree().create_timer(0.3).timeout
@@ -68,6 +72,7 @@ func _ready() -> void:
 	_infinite_world_checks()
 	await _hunt_test()
 	await _cave_test()
+	await _castle_test()
 	await _night_test()
 	print("ALL TESTS PASSED")
 	get_tree().quit(0)
@@ -146,6 +151,41 @@ func _cave_test() -> void:
 	await get_tree().create_timer(0.4).timeout
 	_check(Items.count(Net.inventory, ore.type) == before + 1, "mined 1 %s with the pickaxe" % ore.type)
 	_check(not preload("res://scripts/server/server.gd").placement_ok([], gen, {}, "campfire", cave.pos), "can't build inside a cave")
+
+
+## A castle is crafted for free, placed as a building site, and gets materials with E.
+func _castle_test() -> void:
+	Net.c_craft.rpc_id(1, "castle")
+	await get_tree().create_timer(0.4).timeout
+	_check(Items.count(Net.inventory, "castle") == 1, "crafted a castle site for free")
+	var cp := _free_spot_for("castle")
+	_check(cp != Vector3.ZERO, "found a spot for the castle")
+	Net.c_state.rpc_id(1, cp + Vector3(6, 0, 0), 0.0, 0.0)
+	await get_tree().create_timer(0.2).timeout
+	var cleared := [0]
+	var on_node := func(id, alive):
+		if not alive:
+			cleared[0] += 1
+			_used[id] = true
+	Net.node_state.connect(on_node)
+	Net.c_place.rpc_id(1, _slot_of("castle"), cp, 0.0)
+	var b: Dictionary = await Net.building_added
+	await get_tree().create_timer(0.3).timeout
+	Net.node_state.disconnect(on_node)
+	_check(b.type == "castle" and not Items.building_done(b), "castle placed as an unfinished site")
+	_placed.append(b)
+	_check(b.y >= gen.footprint_range(cp.x, cp.z, 0.0, Items.def("castle").foot).y, "castle stands on the highest ground under it")
+	print("  trees/stones cleared under the castle: ", cleared[0])
+	var stone_before := Items.count(Net.inventory, "stone")
+	var wood_before := Items.count(Net.inventory, "wood")
+	Net.c_contribute.rpc_id(1, int(b.id))
+	var up: Dictionary = await Net.building_updated
+	await get_tree().create_timer(0.2).timeout
+	_check(int(up.got.get("stone", 0)) == stone_before and int(up.got.get("wood", 0)) == wood_before, "site took %d stone and %d wood" % [stone_before, wood_before])
+	_check(Items.count(Net.inventory, "stone") == 0 and Items.count(Net.inventory, "wood") == 0, "materials left the inventory")
+	_check(not Items.building_done(up), "castle still unfinished")
+	var done := Items.building_done({"type": "castle", "got": Items.def("castle").build_cost})
+	_check(done, "castle counts as finished once everything arrived")
 
 
 ## Picks up sticks or small rocks: one item each, straight into the inventory.
@@ -315,6 +355,6 @@ func _free_spot_for(type: String) -> Vector3:
 		for a in 16:
 			var v := Vector3(cos(a * TAU / 16) * r, 0, sin(a * TAU / 16) * r)
 			v.y = gen.ground_y(v.x, v.z)
-			if script.placement_ok([], gen, {}, type, v):
+			if script.placement_ok(_placed, gen, {}, type, v):
 				return v
 	return Vector3.ZERO

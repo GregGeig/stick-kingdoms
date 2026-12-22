@@ -171,6 +171,13 @@ func _refresh_crafting() -> void:
 			var have := Items.count(Net.inventory, item)
 			parts.append("%d/%d %s" % [mini(have, r.cost[item]), r.cost[item], tr(Items.name_key(item))])
 		row.cost.text = ", ".join(parts)
+		var site_cost: Dictionary = Items.def(r.id).get("build_cost", {})
+		if r.cost.is_empty() and not site_cost.is_empty():
+			var need: Array = []
+			for item in site_cost:
+				need.append("%d %s" % [site_cost[item], tr(Items.name_key(item))])
+			row.cost.text = tr("CRAFT_SITE_NOTE") % ", ".join(need)
+			row.cost.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var blocked: bool = r.station and not near
 		row.note.visible = blocked
 		row.button.disabled = blocked or not Items.can_afford(Net.inventory, r.cost)

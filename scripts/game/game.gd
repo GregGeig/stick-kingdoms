@@ -72,6 +72,7 @@ func _ready() -> void:
 	Net.drop_added.connect(_add_drop)
 	Net.drop_removed.connect(_on_drop_removed)
 	Net.building_added.connect(_add_building)
+	Net.building_updated.connect(_update_building)
 	Net.animals_update.connect(_on_animals)
 	Net.animal_hit.connect(_on_animal_hit)
 	Net.animal_removed.connect(_on_animal_removed)
@@ -294,6 +295,9 @@ func _update_hint() -> void:
 		text = tr("HINT_COOK") % tr(Items.name_key(held))
 	elif station_in_reach():
 		text = tr("HINT_STATION")
+	elif not nearest_site(player.global_position).is_empty():
+		var site := nearest_site(player.global_position)
+		text = tr("HINT_SITE") % [tr(Items.name_key(site.type)), site_progress(site)]
 	elif held != "" and Items.def(held).kind == "placeable":
 		text = tr("HINT_PLACE")
 	elif held != "" and Items.def(held).kind == "food":
@@ -382,6 +386,47 @@ func _add_drop(id: int, item: String, n: int, pos: Vector3) -> void:
 	mi.create_tween().tween_property(mi, "scale", Vector3.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+## A building site got materials (or was finished): rebuild it from the new data.
+func _update_building(b: Dictionary) -> void:
+	var id := int(b.id)
+	var was_done := true
+	for k in _buildings.size():
+		if int(_buildings[k].id) == id:
+			was_done = Items.building_done(_buildings[k])
+			_buildings.remove_at(k)
+			break
+	if _building_nodes.has(id):
+		_building_nodes[id].queue_free()
+		_building_nodes.erase(id)
+	_add_building(b)
+	if not was_done and Items.building_done(b):
+		Audio.play_at("place", Vector3(b.x, b.y, b.z), self)
+
+
+## Nearest unfinished building site within reach of pos.
+func nearest_site(pos: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := Items.SITE_RANGE
+	for b in _buildings:
+		if Items.building_done(b):
+			continue
+		var d := Vector2(b.x, b.z).distance_to(Vector2(pos.x, pos.z))
+		if d <= best_d:
+			best_d = d
+			best = b
+	return best
+
+
+## "12/300 Stone, 0/150 Wood, ..." for what a site still needs.
+func site_progress(b: Dictionary) -> String:
+	var cost: Dictionary = Items.def(b.type).get("build_cost", {})
+	var got: Dictionary = b.get("got", {})
+	var parts: Array = []
+	for item in cost:
+		parts.append("%d/%d %s" % [int(got.get(item, 0)), int(cost[item]), tr(Items.name_key(item))])
+	return ", ".join(parts)
+
+
 func _on_drop_removed(id: int) -> void:
 	if _drops.has(id):
 		_drops[id].node.queue_free()
@@ -396,6 +441,10 @@ func _add_building(b: Dictionary) -> void:
 	# recomputed from the terrain so buildings always rest on the ground (also fixes old saves)
 	node.position = Vector3(b.x, gen.building_y(b.type, b.x, b.z, b.rot), b.z)
 	node.rotation.y = b.rot
+	if Items.def(b.type).get("raised", false):
+		Models.add_supports(node, gen, b.type, node.position, b.rot, true)
+	if not Items.building_done(b):
+		Models.make_site(node)
 	node.set_meta("kind", "building")
 	node.set_meta("id", int(b.id))
 	add_child(node)

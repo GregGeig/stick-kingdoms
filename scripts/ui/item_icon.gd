@@ -88,6 +88,17 @@ func _draw() -> void:
 			for y in [58, 68, 78]:
 				draw_line(Vector2(24, y), Vector2(40, y), wood_d, 2)
 				draw_line(Vector2(60, y), Vector2(76, y), wood_d, 2)
+		"castle":
+			var cs := Color(0.68, 0.66, 0.62)
+			var red := Color(0.62, 0.17, 0.14)
+			_poly(PackedVector2Array([Vector2(26, 50), Vector2(74, 50), Vector2(74, 90), Vector2(26, 90)]), cs, outline)
+			for x in [30, 44, 58]:
+				draw_rect(Rect2(x, 42, 8, 9), cs)
+			for x in [12, 72]:
+				_poly(PackedVector2Array([Vector2(x, 40), Vector2(x + 16, 40), Vector2(x + 16, 90), Vector2(x, 90)]), cs, outline)
+				_poly(PackedVector2Array([Vector2(x - 3, 42), Vector2(x + 8, 16), Vector2(x + 19, 42)]), red, outline)
+			draw_rect(Rect2(42, 66, 16, 24), Color(0.3, 0.2, 0.12))
+			draw_circle(Vector2(50, 66), 8, Color(0.3, 0.2, 0.12))
 		"workbench":
 			_poly(PackedVector2Array([Vector2(10, 44), Vector2(90, 44), Vector2(90, 54), Vector2(10, 54)]), wood, outline)
 			draw_line(Vector2(18, 54), Vector2(18, 90), outline, 9)

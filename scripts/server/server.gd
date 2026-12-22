@@ -583,7 +583,11 @@ func place(peer: int, slot: int, pos: Vector3, rot: float) -> void:
 	pos.y = gen.building_y(String(stack.id), pos.x, pos.z, rot)
 	var k: Dictionary = kingdoms[s.pin]
 	var b := {"id": int(k.next_bid), "type": String(stack.id), "x": pos.x, "y": pos.y, "z": pos.z, "rot": rot, "owner": s.user}
+	if Items.def(stack.id).has("build_cost"):
+		b["got"] = {}
 	k.next_bid = int(k.next_bid) + 1
+	if Items.def(stack.id).get("clears", false):
+		_clear_footprint(s.pin, String(stack.id), pos, rot)
 	k.buildings.append(b)
 	stack.n -= 1
 	if stack.n <= 0:
@@ -593,13 +597,62 @@ func place(peer: int, slot: int, pos: Vector3, rot: float) -> void:
 	_send_inv(peer)
 
 
+## Removes trees, stones and pickups under a building for good.
+func _clear_footprint(pin: String, type: String, pos: Vector3, rot: float) -> void:
+	var gen: WorldGen = runtime[pin].gen
+	var half: Vector2 = Items.def(type).foot + Vector2(1.0, 1.0)
+	var inv := Basis(Vector3.UP, -rot)
+	for n in gen.nodes_near(pos, half.length()):
+		var local: Vector3 = inv * (n.pos - pos)
+		if absf(local.x) <= half.x and absf(local.z) <= half.y:
+			kingdoms[pin].removed[str(n.id)] = 1.0e12
+			_broadcast(pin, "s_node", [int(n.id), false])
+
+
+## Moves what the player carries of a building site's missing materials into it.
+func contribute(peer: int, building_id: int) -> void:
+	var s := _session(peer)
+	var pd := _pd(peer)
+	if pd.is_empty():
+		return
+	var site := {}
+	for b in kingdoms[s.pin].buildings:
+		if int(b.id) == building_id:
+			site = b
+	if site.is_empty() or Items.building_done(site):
+		return
+	if Vector2(site.x, site.z).distance_to(Vector2(s.pos.x, s.pos.z)) > Items.SITE_RANGE + 1.5:
+		return
+	var cost: Dictionary = Items.def(site.type).build_cost
+	var got: Dictionary = site.got
+	var moved := 0
+	for item in cost:
+		var want: int = int(cost[item]) - int(got.get(item, 0))
+		var n: int = mini(want, Items.count(pd.inv, item))
+		if n > 0:
+			Items.remove(pd.inv, item, n)
+			got[item] = int(got.get(item, 0)) + n
+			moved += n
+	if moved == 0:
+		_toast(peer, "TOAST_SITE_NOTHING")
+		return
+	_dirty = true
+	if Items.building_done(site):
+		_toast(peer, "TOAST_SITE_DONE", [Items.name_key(site.type)])
+	else:
+		_toast(peer, "TOAST_SITE_ADDED", [moved])
+	_broadcast(s.pin, "s_building_update", [site])
+	_send_inv(peer)
+
+
 func can_place(pin: String, type: String, pos: Vector3) -> bool:
 	return placement_ok(kingdoms[pin].buildings, runtime[pin].gen, kingdoms[pin].removed, type, pos)
 
 
 ## Shared with the client for the green/red ghost preview.
 static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, type: String, pos: Vector3) -> bool:
-	var r: float = Items.def(type).get("radius", 1.0)
+	var d := Items.def(type)
+	var r: float = d.get("radius", 1.0)
 	var flat := Vector2(pos.x, pos.z)
 	for b in buildings:
 		var br: float = Items.def(b.type).get("radius", 1.0)
@@ -608,7 +661,7 @@ static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, t
 	var now := Time.get_unix_time_from_system()
 	if not gen.caves_near(pos, r + WorldGen.CAVE_RADIUS).is_empty():
 		return false
-	for n in gen.nodes_near(pos, r + 1.0):
+	for n in ([] if d.get("clears", false) else gen.nodes_near(pos, r + 1.0)):
 		if Items.is_pickup(n.type):
 			continue
 		if removed.has(str(n.id)) and float(removed[str(n.id)]) > now:
@@ -617,7 +670,7 @@ static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, t
 			return false
 	# not on steep ground
 	var hs := [gen.ground_y(pos.x - r * 0.7, pos.z), gen.ground_y(pos.x + r * 0.7, pos.z), gen.ground_y(pos.x, pos.z - r * 0.7), gen.ground_y(pos.x, pos.z + r * 0.7)]
-	return hs.max() - hs.min() < 1.2
+	return hs.max() - hs.min() < float(d.get("slope", 1.2))
 
 
 func cook(peer: int, building_id: int) -> void:
@@ -903,10 +956,11 @@ func _spawn_shadow(pin: String) -> void:
 ## A player is sheltered while standing inside one of the kingdom's houses.
 func _sheltered(pin: String, pos: Vector3) -> bool:
 	for b in kingdoms[pin].buildings:
-		if b.type != "house":
+		var inner := 1.9 if b.type == "house" else 7.4 if b.type == "castle" and Items.building_done(b) else 0.0
+		if inner == 0.0:
 			continue
 		var local := Basis(Vector3.UP, -float(b.rot)) * (pos - Vector3(b.x, b.y, b.z))
-		if absf(local.x) < 1.9 and absf(local.z) < 1.9:
+		if absf(local.x) < inner and absf(local.z) < inner:
 			return true
 	return false
 
@@ -915,9 +969,10 @@ func _sheltered(pin: String, pos: Vector3) -> bool:
 func _blocked(pin: String, pos: Vector3) -> bool:
 	for b in kingdoms[pin].buildings:
 		var c := Vector3(b.x, b.y, b.z)
-		if b.type == "house":
+		if b.type == "house" or b.type == "castle" and Items.building_done(b):
+			var half := 2.5 if b.type == "house" else 9.0
 			var local := Basis(Vector3.UP, -float(b.rot)) * (pos - c)
-			if absf(local.x) < 2.5 and absf(local.z) < 2.5:
+			if absf(local.x) < half and absf(local.z) < half:
 				return true
 		elif b.type == "campfire" and Vector2(pos.x, pos.z).distance_to(Vector2(c.x, c.z)) < 3.5:
 			return true

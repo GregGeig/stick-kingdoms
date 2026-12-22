@@ -20,6 +20,8 @@ var _ghost: Node3D
 var _ghost_type := ""
 var _ghost_rot := 0.0
 var _ghost_ok := false
+var _ghost_key := Vector3.INF
+var _ghost_y := 0.0
 var _moving := 0.0
 
 
@@ -186,6 +188,11 @@ func _interact() -> void:
 	if not cooking and game.station_in_reach():
 		game.open_station()
 		return
+	var site: Dictionary = game.nearest_site(global_position)
+	if not cooking and not site.is_empty():
+		Net.c_contribute.rpc_id(1, int(site.id))
+		Audio.play("place")
+		return
 	if not fire.is_empty():
 		Net.c_cook.rpc_id(1, int(fire.id))
 		if Items.def(Net.held_item_id()).has("cooks_to"):
@@ -207,6 +214,7 @@ func _update_ghost() -> void:
 			_ghost.queue_free()
 			_ghost = null
 		_ghost_type = want
+		_ghost_key = Vector3.INF
 		if want != "":
 			_ghost = _make_ghost(want)
 			game.add_child(_ghost)
@@ -218,9 +226,18 @@ func _update_ghost() -> void:
 		p = hit.position
 	else:
 		p = global_position + Basis(Vector3.UP, yaw) * Vector3(0, 0, -4.5)
-	p.y = game.gen.building_y(_ghost_type, p.x, p.z, yaw + _ghost_rot)
+	var rot := yaw + _ghost_rot
+	# terrain sampling under big footprints is not free: redo it only when the ghost moved
+	var key := Vector3(snappedf(p.x, 0.1), snappedf(rot, 0.02), snappedf(p.z, 0.1))
+	if key != _ghost_key:
+		_ghost_key = key
+		_ghost_y = game.gen.building_y(_ghost_type, p.x, p.z, rot)
+		if Items.def(_ghost_type).get("raised", false):
+			Models.add_supports(_ghost, game.gen, _ghost_type, Vector3(p.x, _ghost_y, p.z), rot, false)
+			_ghost.set_meta("init", false)
+	p.y = _ghost_y
 	_ghost.global_position = p
-	_ghost.rotation.y = yaw + _ghost_rot
+	_ghost.rotation.y = rot
 	var ok: bool = game.placement_ok(_ghost_type, p) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
 	if ok != _ghost_ok or _ghost.get_meta("init", false) == false:
 		_ghost_ok = ok
