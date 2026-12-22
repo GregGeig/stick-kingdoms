@@ -212,7 +212,7 @@ static func _pluck(mix: PackedFloat32Array, start: int, freq: float, dur: float,
 	for i in len:
 		var p := start + i
 		if p >= mix.size():
-			p -= mix.size() # wrap around so the loop is seamless
+			p -= mix.size() # wrap around so the loop has no gap
 		var nxt := (idx + 1) % period
 		var v := buf[idx]
 		buf[idx] = (v + buf[nxt]) * 0.4985

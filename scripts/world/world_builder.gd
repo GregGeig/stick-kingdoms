@@ -121,7 +121,7 @@ class ChunkHeights:
 
 
 ## Ground mesh + collision of one chunk. Vertices on chunk borders get the same height,
-## normal and colour from both sides, so neighbouring chunks join seamlessly.
+## normal and colour from both sides, so there are no gaps between chunks.
 static func build_chunk_terrain(gen: WorldGen, ch: ChunkHeights) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.set_meta("kind", "ground")

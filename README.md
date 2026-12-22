@@ -37,9 +37,13 @@ Every push to `main` deploys it: `.github/workflows/deploy.yml` builds the `Dock
 `ghcr.io/greggeig/stick-kingdoms` and applies `k8s/` with kubectl (repo secret `KUBECONFIG`).
 Saves live on the `stick-kingdoms-data` volume.
 
+After the deploy the same workflow builds the Linux game, checks that it reaches the server and
+publishes it as a new GitHub release (v0.2.0, v0.2.1, ...).
+
 ### Linux (x86_64) build
 
-Download `stick-kingdoms-linux-x86_64.tar.gz` from the GitHub release, then:
+Download [stick-kingdoms-linux-x86_64.tar.gz](https://github.com/GregGeig/stick-kingdoms/releases/latest/download/stick-kingdoms-linux-x86_64.tar.gz)
+(always the newest version), then:
 
 ```sh
 tar xzf stick-kingdoms-linux-x86_64.tar.gz
@@ -117,13 +121,13 @@ salted and hashed.
 
 ```
 scripts/autoload/  settings, lang (EN/DE), audio, net (all RPCs)
-scripts/server/    authoritative server: accounts, kingdoms, inventories, animals, persistence
+scripts/server/    game server: accounts, kingdoms, inventories, animals, persistence
 scripts/world/     endless deterministic world generation (shared by server and client), chunk
                    streaming (chunk_world.gd) and visuals
 scripts/models/    procedural meshes and the animated stick man
 scripts/game/      client game scene and local player controller
 scripts/ui/        theme, main menu, HUD, inventory/crafting, settings
-tests/             check.tscn (compiles every script), net_test.tscn (end-to-end against a
+tests/             check.tscn (compiles every script), net_test.tscn (plays against a
                    running server), visual_test.tscn (windowed screenshots),
                    grip_test.tscn (close-ups of the held tools), cave_test.tscn (cave pictures
                    and ore rarity statistics)

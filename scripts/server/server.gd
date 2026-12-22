@@ -1,5 +1,5 @@
 extends Node
-## Authoritative game server: accounts, kingdoms (6-digit PINs), inventories, resources,
+## Game server: accounts, kingdoms (6-digit PINs), inventories, resources,
 ## buildings, animals. Persists everything to user://server/*.json.
 
 const DATA_DIR := "user://server"

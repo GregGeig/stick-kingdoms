@@ -53,3 +53,73 @@ jobs:
           kubectl apply -f k8s/
           kubectl set image deployment/stick-kingdoms server=${IMAGE}:${GITHUB_SHA}
           kubectl rollout status deployment/stick-kingdoms --timeout=180s
+
+  game:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.7.2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: godot
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux
+      - name: Download Godot and the Linux export template
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: |
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          mkdir -p ~/godot
+          curl -fsSL -o /tmp/godot.zip "$url/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fsSL -o /tmp/templates.tpz "$url/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q /tmp/godot.zip -d /tmp
+          mv "/tmp/Godot_v${GODOT_VERSION}-stable_linux.x86_64" ~/godot/godot
+          unzip -q -j /tmp/templates.tpz templates/linux_release.x86_64 templates/linux_debug.x86_64 templates/version.txt -d ~/godot/templates
+      - name: Build the Linux game
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates build/linux
+          ln -s ~/godot/templates ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          ~/godot/godot --headless --path . --import
+          ~/godot/godot --headless --path . res://tests/check.tscn
+          ~/godot/godot --headless --path . --export-release "Linux x86_64" build/linux/stick-kingdoms.x86_64
+          tar czf stick-kingdoms-linux-x86_64.tar.gz -C build/linux stick-kingdoms.x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: stick-kingdoms-linux-x86_64.tar.gz
+          compression-level: 0
+
+  # after the deploy, so the released game always matches the running server
+  release:
+    needs: [deploy, game]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+      - name: Check that the game reaches the server
+        run: |
+          mkdir game && tar xzf stick-kingdoms-linux-x86_64.tar.gz -C game
+          timeout 90 game/stick-kingdoms.x86_64 --headless --script "$PWD/tests/live_check.gd"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file=stick-kingdoms-linux-x86_64.tar.gz
+          tag=$(git tag --points-at HEAD 'v*' | head -1)
+          if [ -n "$tag" ] && gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$file" --clobber # workflow was run again
+            exit
+          fi
+          last=$(git tag -l 'v0.2.*' --sort=-v:refname | head -1)
+          tag=v0.2.$(( ${last:+${last##*.}+1} + 0 ))
+          {
+            git log -1 --format=%s
+            printf '\nLinux x86_64. Unpack and start:\n\n```sh\ntar xzf %s\n./stick-kingdoms.x86_64\n```\n' "$file"
+          } > notes.md
+          gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "Stick Kingdoms $tag" --notes-file notes.md --latest

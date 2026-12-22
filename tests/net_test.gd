@@ -1,5 +1,5 @@
 extends Node
-# Headless end-to-end test against a running server:
+# Headless test against a running server:
 #   godot --headless --path . -- --server   (other terminal)
 #   godot --headless --path . res://tests/net_test.tscn
 
