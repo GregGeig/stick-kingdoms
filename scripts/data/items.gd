@@ -63,14 +63,30 @@ const NIGHT_END := 0.97
 static func is_night(t: float) -> bool:
 	return t >= NIGHT_START and t < NIGHT_END
 
+## Damage to cows and chickens (they have hp * HUNT_SWORD): other tools need twice as many
+## hits as a sword, bare hands (or any other item) three times as many.
+const HUNT_SWORD := 6
+const HUNT_TOOL := 3
+const HUNT_HAND := 2
+
+
+static func hunt_damage(held: String) -> int:
+	if held == "sword":
+		return HUNT_SWORD
+	return HUNT_TOOL if held != "" and def(held).kind == "tool" else HUNT_HAND
+
+
 const HITS_WITH_TOOL := 4
 const HITS_BY_HAND := 10
 
 ## Harvestable world objects. tool = the "harvests" value of the tool that works best,
-## hits = hits with that tool, hand = can it be broken without the tool (10 hits).
+## hits = hits with that tool, hand = can it be broken without the tool (10 hits), n = how many
+## items it drops. pickup = lies on the ground and goes straight into the inventory.
 const NODES := {
-	"tree": {"drop": "wood", "tool": "tree", "hits": 4, "hand": true},
-	"stone": {"drop": "stone", "tool": "stone", "hits": 4, "hand": true},
+	"tree": {"drop": "wood", "n": 3, "tool": "tree", "hits": 4, "hand": true},
+	"stone": {"drop": "stone", "n": 3, "tool": "stone", "hits": 4, "hand": true},
+	"stick": {"drop": "wood", "pickup": true},
+	"small_rock": {"drop": "stone", "pickup": true},
 	"iron": {"drop": "iron", "tool": "stone", "hits": 6, "hand": false},
 	"copper": {"drop": "copper", "tool": "stone", "hits": 6, "hand": false},
 	"gold": {"drop": "gold", "tool": "stone", "hits": 7, "hand": false},
@@ -120,6 +136,10 @@ static func make_stack(id: String, n: int = 1) -> Dictionary:
 	return s
 
 
+static func is_pickup(node_type: String) -> bool:
+	return NODES.get(node_type, {}).has("pickup")
+
+
 static func name_key(id: String) -> String:
 	return "ITEM_" + id.to_upper()
 
@@ -129,8 +149,6 @@ static func new_inventory() -> Array:
 	inv.resize(TOTAL_SLOTS)
 	for i in TOTAL_SLOTS:
 		inv[i] = {}
-	inv[0] = make_stack("axe")
-	inv[1] = make_stack("pickaxe")
 	return inv
 
 

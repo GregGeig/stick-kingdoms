@@ -27,14 +27,16 @@ func _ready() -> void:
 	print("kingdom pin: ", world.pin, " seed ", world.seed)
 	_check(world.pin.length() == 6, "pin length")
 	gen = WorldGen.new(int(world.seed))
-	_check(Items.count(Net.inventory, "axe") == 1 and Items.count(Net.inventory, "pickaxe") == 1, "starter tools")
-	await _harvest("tree", 4, 0)
-	await _harvest("stone", 8, 1)
+	_check(Net.inventory.all(func(st): return st.is_empty()), "no starting tools")
+	await _gather("stick", 2)
+	await _gather("small_rock", 2)
+	_check(Items.count(Net.inventory, "wood") == 2, "2 sticks give 2 wood")
+	_check(Items.count(Net.inventory, "stone") == 2, "2 small rocks give 2 stone")
+	await _harvest("tree", 3, "")
+	await _harvest("stone", 3, "")
 	print("inv: ", Net.inventory.slice(0, 6))
-	_check(Items.count(Net.inventory, "wood") == 4, "4 wood")
-	_check(Items.count(Net.inventory, "stone") == 8, "8 stone")
-	var axe_d: int = Net.inventory[0].d
-	_check(axe_d == 16, "axe durability 16, got %d" % axe_d)
+	_check(Items.count(Net.inventory, "wood") == 11, "3 trees give 9 wood")
+	_check(Items.count(Net.inventory, "stone") == 11, "3 big rocks give 9 stone")
 	Net.c_craft.rpc_id(1, "sword")
 	await get_tree().create_timer(0.3).timeout
 	_check(Items.count(Net.inventory, "sword") == 0, "sword needs station")
@@ -59,7 +61,12 @@ func _ready() -> void:
 	Net.c_craft.rpc_id(1, "sword")
 	await get_tree().create_timer(0.3).timeout
 	_check(Items.count(Net.inventory, "sword") == 1, "crafted sword near station")
+	for tool in ["axe", "pickaxe"]:
+		Net.c_craft.rpc_id(1, tool)
+		await get_tree().create_timer(0.3).timeout
+		_check(Items.count(Net.inventory, tool) == 1, "crafted %s near station" % tool)
 	_infinite_world_checks()
+	await _hunt_test()
 	await _cave_test()
 	await _night_test()
 	print("ALL TESTS PASSED")
@@ -141,25 +148,95 @@ func _cave_test() -> void:
 	_check(not preload("res://scripts/server/server.gd").placement_ok([], gen, {}, "campfire", cave.pos), "can't build inside a cave")
 
 
-func _harvest(type: String, count: int, slot: int) -> void:
-	Net.c_select.rpc_id(1, slot)
-	await Net.inventory_changed
-	var done := 0
+## Picks up sticks or small rocks: one item each, straight into the inventory.
+func _gather(type: String, count: int) -> void:
 	for n in _nodes_by_distance():
-		if done >= count:
+		if count <= 0:
 			break
 		if n.type != type:
 			continue
+		Net.c_state.rpc_id(1, n.pos + Vector3(1, 0, 0), 0.0, 0.0)
+		await get_tree().create_timer(0.1).timeout
+		Net.c_attack.rpc_id(1, type, n.id)
+		Net.c_attack.rpc_id(1, type, n.id) # the second one must not count
+		await get_tree().create_timer(0.2).timeout
+		count -= 1
+
+
+var _used := {}
+
+
+## tool "" = by hand.
+func _harvest(type: String, count: int, tool: String) -> void:
+	await _hold(tool)
+	for n in _nodes_by_distance():
+		if count <= 0:
+			break
+		if n.type != type or _used.has(n.id):
+			continue
+		_used[n.id] = true
 		Net.c_state.rpc_id(1, n.pos + Vector3(1.5, 0, 0), 0.0, 0.0)
 		await get_tree().create_timer(0.1).timeout
-		for h in Items.HITS_WITH_TOOL:
+		for h in Items.HITS_WITH_TOOL if tool != "" else Items.HITS_BY_HAND:
 			Net.c_attack.rpc_id(1, type, n.id)
 			await get_tree().create_timer(0.35).timeout
 		await get_tree().create_timer(0.2).timeout
 		for id in drops.keys():
 			Net.c_pickup.rpc_id(1, id)
 		await get_tree().create_timer(0.2).timeout
-		done += 1
+		count -= 1
+
+
+func _hold(item: String) -> void:
+	var slot := _slot_of(item)
+	if item == "":
+		slot = _slot_of("wood") # counts as bare hands when no slot is free
+		for i in Items.HOTBAR_SIZE:
+			if Net.inventory[i].is_empty():
+				slot = i
+	if slot >= Items.HOTBAR_SIZE:
+		Net.c_move_slot.rpc_id(1, slot, Items.HOTBAR_SIZE - 1)
+		slot = Items.HOTBAR_SIZE - 1
+	_check(slot >= 0, "holding '%s'" % item)
+	Net.c_select.rpc_id(1, slot)
+	await get_tree().create_timer(0.2).timeout
+
+
+## Chickens take 3 sword hits, 6 with another tool and 9 by hand (cows 5, 10, 15).
+func _hunt_test() -> void:
+	var animals := {}
+	var hits := {}
+	var dead := {}
+	var on_list := func(list):
+		for e in list:
+			animals[e[0]] = {"type": e[1], "pos": e[2]}
+	var on_hit := func(id): hits[id] = hits.get(id, 0) + 1
+	var on_gone := func(id, killed):
+		animals.erase(id)
+		if killed:
+			dead[id] = true
+	Net.animals_update.connect(on_list)
+	Net.animal_hit.connect(on_hit)
+	Net.animal_removed.connect(on_gone)
+	await get_tree().create_timer(0.5).timeout
+	for c in [["sword", 1, 3], ["axe", 1, 6], ["", 1, 9], ["", 0, 15]]:
+		await _hold(c[0])
+		var target := -1
+		for id in animals:
+			if animals[id].type == c[1]:
+				target = id
+		_check(target >= 0, "found an animal")
+		for i in 30:
+			if dead.has(target) or not animals.has(target):
+				break
+			Net.c_state.rpc_id(1, animals[target].pos, 0.0, 0.0)
+			await get_tree().create_timer(0.05).timeout
+			Net.c_attack.rpc_id(1, "animal", target)
+			await get_tree().create_timer(0.33).timeout
+		_check(dead.has(target) and hits.get(target, 0) == c[2], "%s killed with '%s' in %d hits, expected %d" % [Items.ANIMAL_TYPES[c[1]], c[0], hits.get(target, 0), c[2]])
+	Net.animals_update.disconnect(on_list)
+	Net.animal_hit.disconnect(on_hit)
+	Net.animal_removed.disconnect(on_gone)
 
 
 func _check(ok: bool, what: String) -> void:
@@ -180,8 +257,9 @@ func _night_test() -> void:
 				enemies[e[0]] = e[2]
 	)
 	# materials for a house
-	await _harvest_more("tree", 2, 0)
-	await _harvest_more("stone", 2, 1)
+	await _harvest("tree", 2, "axe")
+	await _harvest("stone", 1, "pickaxe")
+	_check(Net.inventory[_slot_of("pickaxe")].d < 20, "tools wear")
 	Net.c_craft.rpc_id(1, "house")
 	await get_tree().create_timer(0.4).timeout
 	_check(Items.count(Net.inventory, "house") == 1, "crafted house")
@@ -190,8 +268,11 @@ func _night_test() -> void:
 	await get_tree().create_timer(0.2).timeout
 	Net.c_place.rpc_id(1, _slot_of("house"), hp, 0.0)
 	await get_tree().create_timer(0.4).timeout
-	# wait for night, standing in the open
+	# wait for the start of a night, standing in the open
 	var t0 := Time.get_ticks_msec()
+	while Items.is_night(Net.time_of_day) and Time.get_ticks_msec() - t0 < 60000:
+		await get_tree().create_timer(0.5).timeout
+	t0 = Time.get_ticks_msec()
 	while not Items.is_night(Net.time_of_day) and Time.get_ticks_msec() - t0 < 90000:
 		await get_tree().create_timer(0.5).timeout
 	_check(Items.is_night(Net.time_of_day), "night came (t=%.2f)" % Net.time_of_day)
@@ -226,27 +307,6 @@ func _night_test() -> void:
 		Net.c_state.rpc_id(1, hp + Vector3(0, 0.1, 0), 0.0, 0.0)
 		await get_tree().create_timer(0.3).timeout
 	_check(Net.health >= hp_inside, "safe inside the house (hp %.0f -> %.0f)" % [hp_inside, Net.health])
-
-
-func _harvest_more(type: String, count: int, slot: int) -> void:
-	Net.c_select.rpc_id(1, slot)
-	await get_tree().create_timer(0.2).timeout
-	var done := 0
-	for n in _nodes_by_distance().slice(40):
-		if done >= count:
-			break
-		if n.type != type:
-			continue
-		Net.c_state.rpc_id(1, n.pos + Vector3(1.5, 0, 0), 0.0, 0.0)
-		await get_tree().create_timer(0.1).timeout
-		for h in Items.HITS_WITH_TOOL:
-			Net.c_attack.rpc_id(1, type, n.id)
-			await get_tree().create_timer(0.35).timeout
-		await get_tree().create_timer(0.2).timeout
-		for id in drops.keys():
-			Net.c_pickup.rpc_id(1, id)
-		await get_tree().create_timer(0.2).timeout
-		done += 1
 
 
 func _free_spot_for(type: String) -> Vector3:

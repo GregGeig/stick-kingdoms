@@ -422,6 +422,9 @@ func attack(peer: int, kind: String, id: int) -> void:
 	var s := _session(peer)
 	if s.is_empty() or s.pin == "":
 		return
+	if Items.is_pickup(kind):
+		_gather(peer, id)
+		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - s.last_hit < 0.3:
 		return
@@ -435,17 +438,39 @@ func attack(peer: int, kind: String, id: int) -> void:
 				_hit_node(peer, id)
 
 
+## Picks up a stick or small rock lying on the ground.
+func _gather(peer: int, id: int) -> void:
+	var s := _session(peer)
+	var node := _live_node(s, id)
+	if node.is_empty() or not Items.is_pickup(node.type):
+		return
+	if Items.add(_pd(peer).inv, Items.NODES[node.type].drop, 1) > 0:
+		_toast(peer, "TOAST_INV_FULL")
+		return
+	_remove_node(s.pin, id)
+	_send_inv(peer)
+
+
+## The node if it is there right now and the player is close enough, else {}.
+func _live_node(s: Dictionary, id: int) -> Dictionary:
+	var node: Dictionary = runtime[s.pin].gen.node_by_id(id)
+	var removed: Dictionary = kingdoms[s.pin].removed
+	if node.is_empty() or float(removed.get(str(id), 0.0)) > Time.get_unix_time_from_system():
+		return {}
+	return node if s.pos.distance_to(node.pos) <= Items.REACH + 2.0 else {}
+
+
+func _remove_node(pin: String, id: int) -> void:
+	kingdoms[pin].removed[str(id)] = Time.get_unix_time_from_system() + NODE_RESPAWN
+	_dirty = true
+	_broadcast(pin, "s_node", [id, false])
+
+
 func _hit_node(peer: int, id: int) -> void:
 	var s := _session(peer)
-	var k: Dictionary = kingdoms[s.pin]
 	var rt: Dictionary = runtime[s.pin]
-	var gen: WorldGen = rt.gen
-	var node: Dictionary = gen.node_by_id(id)
-	if node.is_empty():
-		return
-	if k.removed.has(str(id)) and float(k.removed[str(id)]) > Time.get_unix_time_from_system():
-		return
-	if s.pos.distance_to(node.pos) > Items.REACH + 2.0:
+	var node := _live_node(s, id)
+	if node.is_empty() or Items.is_pickup(node.type):
 		return
 	var pd := _pd(peer)
 	var stack: Dictionary = pd.inv[pd.sel]
@@ -460,11 +485,9 @@ func _hit_node(peer: int, id: int) -> void:
 	if rt.node_hits[id] < need:
 		return
 	rt.node_hits.erase(id)
-	k.removed[str(id)] = Time.get_unix_time_from_system() + NODE_RESPAWN
-	_dirty = true
-	_broadcast(s.pin, "s_node", [id, false])
+	_remove_node(s.pin, id)
 	var item: String = nd.drop
-	_spawn_drop(s.pin, item, 1, node.pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)))
+	_spawn_drop(s.pin, item, int(nd.get("n", 1)), node.pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)))
 	if right_tool:
 		_wear(peer, pd.sel)
 
@@ -586,6 +609,8 @@ static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, t
 	if not gen.caves_near(pos, r + WorldGen.CAVE_RADIUS).is_empty():
 		return false
 	for n in gen.nodes_near(pos, r + 1.0):
+		if Items.is_pickup(n.type):
+			continue
 		if removed.has(str(n.id)) and float(removed[str(n.id)]) > now:
 			continue
 		if flat.distance_to(Vector2(n.pos.x, n.pos.z)) < r + 0.7:
@@ -654,7 +679,7 @@ func _spawn_animal(pin: String, type: String) -> void:
 		p = gen.random_open_point(rng, 90.0, center + Vector3(20, 0, 20))
 	var id: int = rt.next_animal
 	rt.next_animal += 1
-	rt.animals[id] = {"type": type, "pos": p, "target": p, "rot": rng.randf() * TAU, "hp": Items.ANIMALS[type].hp, "wait": rng.randf_range(0, 4), "flee": 0.0, "sound": rng.randf_range(5, 20)}
+	rt.animals[id] = {"type": type, "pos": p, "target": p, "rot": rng.randf() * TAU, "hp": Items.ANIMALS[type].hp * (1 if type == "shadow" else Items.HUNT_SWORD), "wait": rng.randf_range(0, 4), "flee": 0.0, "sound": rng.randf_range(5, 20)}
 
 
 func _hit_animal(peer: int, id: int) -> void:
@@ -684,11 +709,10 @@ func _hit_animal(peer: int, id: int) -> void:
 			_broadcast(s.pin, "s_animal_removed", [id, true])
 			_spawn_drop(s.pin, Items.ANIMALS.shadow.drop, 1, a.pos)
 		return
-	if not has_sword:
-		_toast(peer, "TOAST_NEED_SWORD")
-		return
-	_wear(peer, pd.sel)
-	a.hp -= 1
+	a.hp -= Items.hunt_damage(_held(peer))
+	# a sword wears with every hit, other tools once per animal
+	if has_sword or a.hp <= 0:
+		_wear(peer, pd.sel)
 	_broadcast(s.pin, "s_animal_hit", [id])
 	# flee
 	var away: Vector3 = (a.pos - s.pos)

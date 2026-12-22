@@ -1,7 +1,7 @@
 class_name ChunkWorld
 extends Node3D
 ## Streams the endless world around a focus point (the player): chunks within RADIUS are
-## built (ground, collision, trees, stones, pebbles), the nearest ones also get grass, and
+## built (ground, collision, trees, stones, sticks), the nearest ones also get grass, and
 ## chunks that fall behind are freed. Building is spread over frames with a time budget
 ## so walking never stutters.
 
@@ -114,7 +114,6 @@ func _load(cc: Vector2i) -> void:
 	root.name = "Chunk_%d_%d" % [cc.x, cc.y]
 	var ch := WorldBuilder.ChunkHeights.new(gen, cc)
 	root.add_child(WorldBuilder.build_chunk_terrain(gen, ch))
-	WorldBuilder.build_chunk_pebbles(gen, cc, root)
 	WorldBuilder.build_chunk_cave(gen, cc, root)
 	var ids: Array = []
 	for n in gen.chunk_nodes(cc):

@@ -265,6 +265,20 @@ static func make_resource_node(n: Dictionary) -> StaticBody3D:
 	holder.scale = Vector3.ONE * n.scale
 	body.add_child(holder)
 	var cs := CollisionShape3D.new()
+	if Items.is_pickup(n.type):
+		var mesh := Models.stick_mesh(int(n.seed) % 3) if n.type == "stick" else Models.small_rock_mesh(int(n.seed) % 3)
+		var mi := MeshBuilder.mesh_instance(mesh, false)
+		mi.visibility_range_end = 80.0
+		holder.add_child(mi)
+		# only the crosshair sees it, players walk over it
+		body.collision_layer = 2
+		body.collision_mask = 0
+		var psh := SphereShape3D.new()
+		psh.radius = 0.35
+		cs.shape = psh
+		cs.position.y = 0.1
+		body.add_child(cs)
+		return body
 	if Items.ORES.has(n.type):
 		holder.add_child(Models.ore_node(n.type, int(n.seed) % 5))
 		var osh := SphereShape3D.new()
@@ -314,16 +328,6 @@ static func build_chunk_cave(gen: WorldGen, c: Vector2i, parent: Node3D) -> void
 	body.position = cave.pos
 	body.rotation.y = cave.rot
 	parent.add_child(body)
-
-
-## Decorative pebbles of one chunk.
-static func build_chunk_pebbles(gen: WorldGen, c: Vector2i, parent: Node3D) -> void:
-	for p in gen.chunk_pebbles(c):
-		var mi := MeshBuilder.mesh_instance(Models.pebble_mesh(int(p.seed) % 3), false)
-		mi.position = p.pos
-		mi.rotation.y = p.rot
-		mi.scale = Vector3.ONE * p.scale
-		parent.add_child(mi)
 
 
 static var _grass_mat: StandardMaterial3D

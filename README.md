@@ -94,8 +94,9 @@ salted and hashed.
 - The world is endless. It is generated from the kingdom's seed in 32 m chunks, and only the
   chunks around you (about 220 m) are built; the rest appears as you walk. Cows and chickens
   follow the players around.
-- You start with an axe and a pickaxe. A tree or stone takes 4 hits with the right tool, or 10 by
-  hand, and drops 1 wood or 1 stone. Harvested trees and stones grow back after 5 minutes.
+- You start with nothing. Sticks (1 wood) and small rocks (1 stone) lie on the ground, pick them
+  up with E. A tree or big rock takes 4 hits with the right tool, or 10 by hand, and drops 3 wood
+  or 3 stone. Everything grows back after 5 minutes.
 - Caves (rock domes with an entrance, about 1 in 25 chunks, never near spawn) hold ore you
   can only mine with a pickaxe: iron and copper are common (about 38% each), gold is rare
   (about 11%), and diamonds, emeralds and rubies are the rarest (about 4% each). Gems glow in
@@ -114,7 +115,7 @@ salted and hashed.
   burn at sunrise. If your health reaches 0 you wake up in the middle of the kingdom and keep your
   inventory. Health comes back slowly while your food bar is above 25%.
 - Cows die after 5 sword hits and drop 2 raw beef. Chickens die after 3 hits and drop 1 raw
-  chicken. Cook the meat at a campfire with E and eat it with right click. The food bar empties
+  chicken. An axe or pickaxe needs twice as many hits, bare hands three times as many. Cook the meat at a campfire with E and eat it with right click. The food bar empties
   over 20 minutes. If it reaches zero you walk slower.
 
 ## Project layout

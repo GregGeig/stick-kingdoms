@@ -148,6 +148,8 @@ func _primary() -> void:
 			id = col.get_meta("id", -1)
 	if kind == "tree":
 		Audio.play("chop")
+	elif Items.is_pickup(kind):
+		Audio.play("pickup")
 	elif Items.NODES.has(kind):
 		Audio.play("mine")
 	elif kind == "animal":
@@ -172,6 +174,11 @@ func _interact() -> void:
 	var drop: int = game.nearest_drop(global_position, 2.8)
 	if drop >= 0:
 		Net.c_pickup.rpc_id(1, drop)
+		Audio.play("pickup")
+		return
+	var small: Dictionary = game.nearest_pickup(global_position, 2.2)
+	if not small.is_empty():
+		Net.c_attack.rpc_id(1, String(small.type), int(small.id))
 		Audio.play("pickup")
 		return
 	var fire: Dictionary = game.nearest_building(global_position, "campfire", 3.8)
@@ -207,7 +214,7 @@ func _update_ghost() -> void:
 		return
 	var hit := aim(10.0, false)
 	var p: Vector3
-	if not hit.is_empty() and hit.collider.get_meta("kind", "") == "ground" and global_position.distance_to(hit.position) < 10.0:
+	if not hit.is_empty() and (hit.collider.get_meta("kind", "") == "ground" or Items.is_pickup(hit.collider.get_meta("kind", ""))) and global_position.distance_to(hit.position) < 10.0:
 		p = hit.position
 	else:
 		p = global_position + Basis(Vector3.UP, yaw) * Vector3(0, 0, -4.5)

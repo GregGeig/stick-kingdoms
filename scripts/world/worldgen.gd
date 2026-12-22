@@ -18,6 +18,8 @@ const CAVE_RADIUS := 8.0 # dome radius in metres
 const CAVE_HEIGHT := 7.0
 const CAVE_DOOR_HEIGHT := 4.6
 const CAVE_DOOR := 0.34 # half-width of the entrance (radians around the dome)
+const SMALL_SLOT := 24 # node index of the first stick/small rock of a chunk
+const SMALL_COUNT := 7 # sticks and small rocks per chunk (a few more at spawn)
 const ORE_SLOT := 40 # node index of the first ore of a chunk's cave
 
 var seed_value: int
@@ -222,7 +224,7 @@ func caves_near(pos: Vector3, r: float) -> Array:
 	return out
 
 
-## Trees and stones of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
+## Trees, stones, sticks, small rocks and ores of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
 func chunk_nodes(c: Vector2i) -> Array:
 	if _chunk_cache.has(c):
 		return _chunk_cache[c]
@@ -266,22 +268,25 @@ func chunk_nodes(c: Vector2i) -> Array:
 			"scale": sc,
 			"seed": sd,
 		})
+	# sticks and small rocks to pick up (own random numbers, so trees stay where they were)
+	var small := _chunk_rng(c, 2)
+	for k in SMALL_COUNT + (5 if near_spawn else 0):
+		var type := "stick" if small.randf() < 0.5 else "small_rock"
+		var p := origin + Vector2(small.randf() * CHUNK_SIZE, small.randf() * CHUNK_SIZE)
+		var rot := small.randf() * TAU
+		var sc := small.randf_range(0.85, 1.25)
+		var sd := small.randi()
+		var blocked := is_rough(p.x, p.y)
+		for t in taken:
+			blocked = blocked or p.distance_to(t) < 1.4
+		if not blocked:
+			var at := Vector3(p.x, ground_y(p.x, p.y), p.y)
+			out.append({"id": node_id(c, SMALL_SLOT + k), "type": type, "pos": at, "snowy": false, "rot": rot, "scale": sc, "seed": sd})
 	# ores inside this chunk's cave
 	var cave := chunk_cave(c)
 	if not cave.is_empty():
 		out.append_array(cave.ores)
 	_chunk_cache[c] = out
-	return out
-
-
-## Small decorative rocks of one chunk (client only): [{pos, rot, scale, seed}].
-func chunk_pebbles(c: Vector2i) -> Array:
-	var rng := _chunk_rng(c, 2)
-	var out: Array = []
-	var origin := Vector2(c.x, c.y) * CHUNK_SIZE
-	for k in 4:
-		var p := origin + Vector2(rng.randf() * CHUNK_SIZE, rng.randf() * CHUNK_SIZE)
-		out.append({"pos": Vector3(p.x, ground_y(p.x, p.y), p.y), "rot": rng.randf() * TAU, "scale": rng.randf_range(0.15, 0.4), "seed": rng.randi()})
 	return out
 
 

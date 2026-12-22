@@ -34,11 +34,11 @@ func _ready() -> void:
 	game.player.pitch = -0.1
 	await get_tree().create_timer(1.0).timeout
 	_shot("6_game_turned")
-	# gather 7 wood + 2 stone, build a house and a campfire
+	# gather 9 wood + 3 stone by hand, build a house and a campfire
 	var gen: WorldGen = game.gen
 	for type in ["tree", "stone"]:
-		var want := 7 if type == "tree" else 2
-		Net.c_select.rpc_id(1, 0 if type == "tree" else 1)
+		var want := 3 if type == "tree" else 1
+		Net.c_select.rpc_id(1, 4)
 		var near := gen.nodes_near(Vector3.ZERO, 120.0)
 		near.sort_custom(func(a, b): return a.pos.length() < b.pos.length())
 		for n in near:
@@ -48,7 +48,7 @@ func _ready() -> void:
 				continue
 			game.player.global_position = n.pos + Vector3(1.4, 0.5, 0)
 			await get_tree().create_timer(0.3).timeout
-			for h in Items.HITS_WITH_TOOL:
+			for h in Items.HITS_BY_HAND:
 				Net.c_attack.rpc_id(1, type, n.id)
 				await get_tree().create_timer(0.35).timeout
 			await get_tree().create_timer(0.3).timeout

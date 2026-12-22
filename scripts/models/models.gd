@@ -350,13 +350,27 @@ static func cave(seed_v: int) -> StaticBody3D:
 	return root
 
 
-static func pebble_mesh(variant: int) -> ArrayMesh:
-	var key := "pebble_%d" % variant
+static func small_rock_mesh(variant: int) -> ArrayMesh:
+	var key := "small_rock_%d" % variant
 	if MeshBuilder.cached(key):
 		return MeshBuilder.cached(key)
-	var palette := [Color(0.6, 0.6, 0.63), Color(0.5, 0.5, 0.54), Color(0.42, 0.33, 0.27)]
+	var col: Color = [Color(0.66, 0.66, 0.7), Color(0.56, 0.56, 0.6), Color(0.61, 0.6, 0.62)][variant % 3]
 	var mb := MeshBuilder.new(variant + 90)
-	mb.add(MeshBuilder.sphere(1.0, 7, 4), Transform3D(Basis().scaled(Vector3(1, 0.6, 1)), Vector3(0, 0.2, 0)), palette[variant % 3], 0.06, 0.3)
+	mb.add(MeshBuilder.sphere(0.24, 7, 4), Transform3D(Basis().scaled(Vector3(1.15, 0.7, 1)), Vector3(0, 0.09, 0)), col, 0.06, 0.07)
+	return MeshBuilder.store(key, mb.commit())
+
+
+## A fallen branch with a small twig, lying on the ground.
+static func stick_mesh(variant: int) -> ArrayMesh:
+	var key := "stick_%d" % variant
+	if MeshBuilder.cached(key):
+		return MeshBuilder.cached(key)
+	var mb := MeshBuilder.new(variant + 120)
+	var bend := 0.08 * (variant - 1)
+	var mid := Vector3(0.05, 0.08, bend)
+	mb.stick(Vector3(-0.45, 0.05, 0), mid, 0.05, 0.045, TRUNK, 6)
+	mb.stick(mid, Vector3(0.5, 0.06, -bend), 0.045, 0.025, TRUNK, 6)
+	mb.stick(mid, Vector3(0.24, 0.16, 0.22 if variant != 1 else -0.22), 0.028, 0.015, TRUNK, 5)
 	return MeshBuilder.store(key, mb.commit())
 
 

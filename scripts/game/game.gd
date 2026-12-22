@@ -183,6 +183,18 @@ func nearest_drop(pos: Vector3, max_d: float) -> int:
 	return best
 
 
+## The closest stick or small rock lying around, or {}.
+func nearest_pickup(pos: Vector3, max_d: float) -> Dictionary:
+	var best := {}
+	var bd := max_d
+	for n in gen.nodes_near(pos, max_d):
+		var d: float = n.pos.distance_to(pos)
+		if d < bd and Items.is_pickup(n.type) and not _removed.has(str(n.id)):
+			bd = d
+			best = n
+	return best
+
+
 func nearest_building(pos: Vector3, type: String, max_d: float) -> Dictionary:
 	var best := {}
 	var bd := max_d
@@ -271,8 +283,13 @@ func _update_hint() -> void:
 	var text := ""
 	var held := Net.held_item_id()
 	var drop := nearest_drop(player.global_position, 2.8)
+	var small := nearest_pickup(player.global_position, 2.2)
 	if drop >= 0:
 		text = tr("HINT_PICKUP") % tr(Items.name_key(_drops[drop].item))
+		if _drops[drop].n > 1:
+			text += " x%d" % _drops[drop].n
+	elif not small.is_empty():
+		text = tr("HINT_PICKUP") % tr("NODE_" + String(small.type).to_upper())
 	elif held != "" and Items.def(held).has("cooks_to") and not nearest_building(player.global_position, "campfire", 3.8).is_empty():
 		text = tr("HINT_COOK") % tr(Items.name_key(held))
 	elif station_in_reach():
@@ -315,7 +332,9 @@ func _on_node_state(id: int, alive: bool) -> void:
 	else:
 		_removed[str(id)] = 1e18
 		var body: StaticBody3D = _nodes.get(id)
-		if body:
+		if body and Items.is_pickup(body.get_meta("kind")):
+			_set_node_visible(id, false)
+		elif body:
 			Audio.play_at("fall" if body.get_meta("kind") == "tree" else "break", body.global_position, self)
 			var vis: Node3D = body.get_node("Visual")
 			var s := vis.scale
@@ -352,6 +371,11 @@ func _add_drop(id: int, item: String, n: int, pos: Vector3) -> void:
 		return
 	var mi := MeshBuilder.mesh_instance(Models.item_drop_mesh(item))
 	mi.position = pos
+	# a pile shows up to three pieces
+	for k in range(1, mini(n, 3)):
+		var more := MeshBuilder.mesh_instance(mi.mesh)
+		more.position = Vector3(0, 0.0, 0.26) if k == 1 else Vector3(0, 0.2, 0.13)
+		mi.add_child(more)
 	add_child(mi)
 	_drops[id] = {"node": mi, "item": item, "n": n, "pos": pos}
 	mi.scale = Vector3.ONE * 0.01
