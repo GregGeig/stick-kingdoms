@@ -75,6 +75,7 @@ func host(port: int = PORT, websocket: bool = false) -> Error:
 		return err
 	multiplayer.multiplayer_peer = peer
 	is_server = true
+	Engine.max_fps = 30 # the server only ticks 10 times per second
 	server = ServerLogic.new()
 	server.name = "ServerLogic"
 	add_child(server)

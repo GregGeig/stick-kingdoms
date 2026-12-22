@@ -5,6 +5,9 @@ signal changed
 
 const PATH := "user://settings.cfg"
 const OFFICIAL_SERVER := "wss://it220215.cloud.htl-leonding.ac.at/stick-kingdoms"
+const MAX_FPS := 60 # saves a lot of power on 120 Hz laptops
+const MAX_FPS_BACKGROUND := 15
+const MAX_3D_HEIGHT := 1080.0 # bigger windows render the 3D world smaller and upscale it
 const NETWORK_VERSION := 2 # 2: the online server became the default
 
 var music_volume: float = 0.6
@@ -20,6 +23,27 @@ var host_local: bool = false
 func _ready() -> void:
 	_register_inputs()
 	load_settings()
+	if DisplayServer.get_name() != "headless":
+		Engine.max_fps = MAX_FPS
+		get_tree().root.size_changed.connect(_update_3d_scale)
+		_update_3d_scale()
+
+
+func _notification(what: int) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		Engine.max_fps = MAX_FPS_BACKGROUND
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		Engine.max_fps = MAX_FPS
+
+
+## The UI stays at full resolution, only the 3D view is upscaled.
+func _update_3d_scale() -> void:
+	var root := get_tree().root
+	var s := clampf(MAX_3D_HEIGHT / maxf(1.0, root.size.y), 0.5, 1.0)
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if s < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+	root.scaling_3d_scale = s
 
 
 func _register_inputs() -> void:

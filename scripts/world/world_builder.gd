@@ -29,6 +29,7 @@ static func make_environment(parent: Node) -> Dictionary:
 	sky_mat.sun_angle_max = 20.0
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -43,8 +44,6 @@ static func make_environment(parent: Node) -> Dictionary:
 	env.fog_depth_end = VIEW_DISTANCE - WorldGen.CHUNK_SIZE * 1.2
 	env.fog_depth_curve = 1.4
 	env.fog_sky_affect = 0.2
-	env.ssao_enabled = true
-	env.ssao_intensity = 1.2
 	var we := WorldEnvironment.new()
 	we.environment = env
 	parent.add_child(we)
@@ -53,6 +52,7 @@ static func make_environment(parent: Node) -> Dictionary:
 	sun.light_color = Color(1.0, 0.95, 0.82)
 	sun.light_energy = 1.25
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 90.0
 	parent.add_child(sun)
 	var moon := DirectionalLight3D.new()
@@ -60,6 +60,7 @@ static func make_environment(parent: Node) -> Dictionary:
 	moon.light_color = Color(0.55, 0.65, 1.0)
 	moon.light_energy = 0.0
 	moon.shadow_enabled = true
+	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	moon.directional_shadow_max_distance = 60.0
 	parent.add_child(moon)
 	return {"env": env, "sky": sky_mat, "sun": sun, "moon": moon}

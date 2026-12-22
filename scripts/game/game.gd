@@ -28,6 +28,7 @@ var _players := {} # peer -> {model, label, pos, rot, moving}
 var _t := 0.0
 var _env: Dictionary # {env, sky, sun, moon}
 var _stars: MeshInstance3D
+var _daylight_wait := 0.0
 const ANIMAL_SOUND := {"cow": "moo", "chicken": "cluck", "shadow": "growl"}
 
 
@@ -258,7 +259,11 @@ func _process(delta: float) -> void:
 		m.speed_factor = lerpf(m.speed_factor, p.moving, 0.2)
 	_update_hint()
 	Net.time_of_day = fmod(Net.time_of_day + delta / Items.DAY_LENGTH, 1.0)
-	_apply_daylight(Net.time_of_day)
+	# every change makes Godot redraw the sky lighting, so don't do it each frame
+	_daylight_wait -= delta
+	if _daylight_wait <= 0.0:
+		_daylight_wait = 0.25
+		_apply_daylight(Net.time_of_day)
 	_stars.global_position = player.global_position
 
 
