@@ -148,7 +148,7 @@ func _primary() -> void:
 			id = col.get_meta("id", -1)
 	if kind == "tree":
 		Audio.play("chop")
-	elif kind == "stone":
+	elif Items.NODES.has(kind):
 		Audio.play("mine")
 	elif kind == "animal":
 		Audio.play("hit")

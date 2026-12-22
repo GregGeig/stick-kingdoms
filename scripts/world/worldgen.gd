@@ -13,6 +13,12 @@ const NODE_ATTEMPTS := 11 # tree/stone placement attempts per chunk
 const ID_SPAN := 2000000 # chunk coordinate range used to encode node ids
 const ID_SLOTS := 64 # max nodes per chunk
 const _CACHE_MAX := 4096
+const CAVE_CHANCE := 0.11 # share of chunks with a cave
+const CAVE_RADIUS := 8.0 # dome radius in metres
+const CAVE_HEIGHT := 7.0
+const CAVE_DOOR_HEIGHT := 4.6
+const CAVE_DOOR := 0.34 # half-width of the entrance (radians around the dome)
+const ORE_SLOT := 40 # node index of the first ore of a chunk's cave
 
 var seed_value: int
 var _noise := FastNoiseLite.new()
@@ -20,6 +26,7 @@ var _detail := FastNoiseLite.new()
 var _snow_noise := FastNoiseLite.new()
 var _mountain_noise := FastNoiseLite.new()
 var _chunk_cache := {} # Vector2i -> Array of node dicts
+var _cave_cache := {} # Vector2i -> cave dict ({} = no cave)
 
 
 func _init(p_seed: int) -> void:
@@ -109,8 +116,10 @@ func building_y(type: String, x: float, z: float, rot: float) -> float:
 	return footprint_y(x, z, rot, Items.def(type).get("foot", Vector2(1, 1))) - 0.04
 
 
-## True where it is too high or steep for trees, stones and animals.
+## True where it is too high or steep for trees, stones and animals (or inside a cave).
 func is_rough(x: float, z: float) -> bool:
+	if not cave_at(x, z, 1.5).is_empty():
+		return true
 	var h := ground_y(x, z)
 	if h > 21.0:
 		return true
@@ -140,6 +149,79 @@ func _chunk_rng(c: Vector2i, salt: int) -> RandomNumberGenerator:
 	return rng
 
 
+## The cave of a chunk, or {} if it has none:
+## {pos: Vector3 (centre, base height), rot: float, seed: int, ores: Array of node dicts}.
+## The entrance faces the cave's local -Z. Caves sit on fairly flat ground away from spawn.
+func chunk_cave(c: Vector2i) -> Dictionary:
+	if _cave_cache.has(c):
+		return _cave_cache[c]
+	if _cave_cache.size() > _CACHE_MAX:
+		_cave_cache.clear()
+	var cave := {}
+	var rng := _chunk_rng(c, 3)
+	var roll := rng.randf()
+	var origin := Vector2(c.x, c.y) * CHUNK_SIZE
+	# keep the whole dome inside its chunk
+	var p := origin + Vector2(rng.randf_range(CAVE_RADIUS + 1.5, CHUNK_SIZE - CAVE_RADIUS - 1.5), rng.randf_range(CAVE_RADIUS + 1.5, CHUNK_SIZE - CAVE_RADIUS - 1.5))
+	var rot := rng.randf() * TAU
+	var sd := rng.randi()
+	if roll < CAVE_CHANCE and p.length() > 45.0:
+		var lo := ground_y(p.x, p.y)
+		var hi := lo
+		var sum := lo
+		for k in 12:
+			var a := k * TAU / 12.0
+			for r in [CAVE_RADIUS * 0.5, CAVE_RADIUS]:
+				var h := ground_y(p.x + cos(a) * r, p.y + sin(a) * r)
+				lo = minf(lo, h)
+				hi = maxf(hi, h)
+				sum += h
+		if hi - lo < 3.6 and hi < 18.0:
+			# base a little below the average ground: the shell's skirt reaches lower spots
+			cave = {"pos": Vector3(p.x, sum / 25.0 - 0.4, p.y), "rot": rot, "seed": sd, "ores": []}
+			var door := Basis(Vector3.UP, rot) * Vector3(0, 0, -1)
+			var door_ang := atan2(door.z, door.x)
+			var count := rng.randi_range(5, 9)
+			for k in count:
+				# spread around the inside wall, away from the entrance
+				var a := door_ang + rng.randf_range(0.7, TAU - 0.7)
+				var r := rng.randf_range(2.6, CAVE_RADIUS - 2.0)
+				var type := Items.pick_ore(rng.randf())
+				var op := Vector2(p.x + cos(a) * r, p.y + sin(a) * r)
+				cave.ores.append({
+					"id": node_id(c, ORE_SLOT + k),
+					"type": type,
+					"pos": Vector3(op.x, ground_y(op.x, op.y), op.y),
+					"snowy": false,
+					"rot": rng.randf() * TAU,
+					"scale": rng.randf_range(0.85, 1.15),
+					"seed": rng.randi(),
+				})
+	_cave_cache[c] = cave
+	return cave
+
+
+## The cave whose dome covers (x, z), widened by margin, or {}.
+func cave_at(x: float, z: float, margin: float = 0.0) -> Dictionary:
+	var cave := chunk_cave(chunk_of(x, z))
+	if not cave.is_empty() and Vector2(x, z).distance_to(Vector2(cave.pos.x, cave.pos.z)) < CAVE_RADIUS + margin:
+		return cave
+	return {}
+
+
+## Caves whose centre is within r metres of pos.
+func caves_near(pos: Vector3, r: float) -> Array:
+	var out: Array = []
+	var lo := chunk_of(pos.x - r, pos.z - r)
+	var hi := chunk_of(pos.x + r, pos.z + r)
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			var cave := chunk_cave(Vector2i(cx, cz))
+			if not cave.is_empty() and Vector2(pos.x, pos.z).distance_to(Vector2(cave.pos.x, cave.pos.z)) <= r:
+				out.append(cave)
+	return out
+
+
 ## Trees and stones of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
 func chunk_nodes(c: Vector2i) -> Array:
 	if _chunk_cache.has(c):
@@ -162,7 +244,8 @@ func chunk_nodes(c: Vector2i) -> Array:
 		var rot := rng.randf() * TAU
 		var sc := rng.randf_range(0.85, 1.25)
 		var sd := rng.randi()
-		if p.length() < 5.0 or is_rough(p.x, p.y):
+		# keep caves (and the space in front of their entrance) clear
+		if p.length() < 5.0 or is_rough(p.x, p.y) or not cave_at(p.x, p.y, 4.5).is_empty():
 			continue
 		var ok := true
 		for t in taken:
@@ -183,6 +266,10 @@ func chunk_nodes(c: Vector2i) -> Array:
 			"scale": sc,
 			"seed": sd,
 		})
+	# ores inside this chunk's cave
+	var cave := chunk_cave(c)
+	if not cave.is_empty():
+		out.append_array(cave.ores)
 	_chunk_cache[c] = out
 	return out
 

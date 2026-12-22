@@ -24,6 +24,9 @@ func setup(p_gen: WorldGen, added: Callable = Callable(), removed: Callable = Ca
 	gen = p_gen
 	node_added = added
 	node_removed = removed
+	# build the cave shapes once up front instead of mid-walk
+	for k in 6:
+		Models.cave(k).free()
 
 
 ## Synchronously builds everything within `radius` chunks (call before the player spawns).
@@ -112,6 +115,7 @@ func _load(cc: Vector2i) -> void:
 	var ch := WorldBuilder.ChunkHeights.new(gen, cc)
 	root.add_child(WorldBuilder.build_chunk_terrain(gen, ch))
 	WorldBuilder.build_chunk_pebbles(gen, cc, root)
+	WorldBuilder.build_chunk_cave(gen, cc, root)
 	var ids: Array = []
 	for n in gen.chunk_nodes(cc):
 		var body := WorldBuilder.make_resource_node(n)

@@ -192,7 +192,7 @@ func _is_local(addr: String) -> bool:
 
 ## Connects to Settings.server_address, starting a local server first if wanted.
 func _ensure_connected() -> bool:
-	if Net.is_online():
+	if Net.is_online() and Net.connected_address == Settings.server_address:
 		return true
 	var attempts := 1
 	if Settings.host_local and _is_local(Settings.server_address):

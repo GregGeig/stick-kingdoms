@@ -21,4 +21,4 @@ RUN godot --headless --path /app --import >/dev/null 2>&1 || true; \
 # user:// (accounts, kingdoms) lives under $XDG_DATA_HOME -> mount a volume on /data
 ENV XDG_DATA_HOME=/data
 EXPOSE 8080
-CMD ["godot", "--headless", "--path", "/app", "--", "--server", "--websocket", "--port=8080"]
+CMD ["godot", "--headless", "--path", "/app", "--", "--server", "--websocket", "--port=8080", "--stop-file=/tmp/stop"]

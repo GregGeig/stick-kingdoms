@@ -83,6 +83,14 @@ static func item_drop_mesh(id: String) -> ArrayMesh:
 			var c := Color(0.95, 0.75, 0.7) if id == "raw_chicken" else Color(0.75, 0.48, 0.2)
 			mb.add(MeshBuilder.sphere(0.13, 6, 3), Transform3D(Basis().scaled(Vector3(1, 0.8, 1.2)), Vector3(0, 0.12, 0)), c, 0.1, 0.03)
 			mb.stick(Vector3(0, 0.12, 0.12), Vector3(0, 0.18, 0.3), 0.03, 0.025, Color(0.95, 0.93, 0.85))
+		"iron", "copper", "gold":
+			mb.add(MeshBuilder.sphere(0.17, 6, 4), Transform3D(Basis().scaled(Vector3(1.2, 0.8, 1)), Vector3(0, 0.13, 0)), ORE_COLORS[id], 0.12, 0.07)
+			mb.add(MeshBuilder.sphere(0.1, 5, 3), Transform3D(Basis(), Vector3(0.14, 0.1, 0.05)), Color(0.34, 0.32, 0.31), 0.1, 0.04)
+		"diamond", "emerald", "ruby":
+			var gc: Color = ORE_COLORS[id]
+			mb.add(MeshBuilder.cyl(0.12, 0.12, 0.2, 6), Transform3D(Basis(), Vector3(0, 0.2, 0)), gc, 0.05)
+			mb.add(MeshBuilder.cyl(0.12, 0.0, 0.16, 6), Transform3D(Basis(), Vector3(0, 0.38, 0)), gc.lightened(0.25), 0.05)
+			mb.add(MeshBuilder.cyl(0.0, 0.12, 0.12, 6), Transform3D(Basis(), Vector3(0, 0.04, 0)), gc.darkened(0.2), 0.05)
 		_:
 			return tool_mesh(id) if Items.def(id).kind in ["tool", "weapon"] else _crate_mesh()
 	return MeshBuilder.store(key, mb.commit())
@@ -156,6 +164,190 @@ static func rock_mesh(variant: int) -> ArrayMesh:
 		var p := Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.65, 0.9)
 		mb.add(MeshBuilder.sphere(r, 7, 4), Transform3D(Basis(Vector3.UP, a).scaled(Vector3(1, 0.75, 1)), p + Vector3(0, r * 0.45, 0)), col.darkened(rng.randf_range(0.0, 0.12)), 0.06, r * 0.3)
 	return MeshBuilder.store(key, mb.commit())
+
+
+# ---------------------------------------------------------------- caves and ores
+
+const ORE_COLORS := {
+	"iron": Color(0.78, 0.6, 0.48),
+	"copper": Color(0.86, 0.47, 0.22),
+	"gold": Color(1.0, 0.8, 0.18),
+	"diamond": Color(0.62, 0.95, 1.0),
+	"emerald": Color(0.12, 0.85, 0.38),
+	"ruby": Color(0.95, 0.1, 0.22),
+}
+const CAVE_ROCK := Color(0.42, 0.38, 0.35)
+const CAVE_INSIDE := Color(0.2, 0.18, 0.17)
+static var _gem_mats := {}
+static var _cave_meshes := {}
+
+
+## Glowing crystal material (vertex colour + emission) so gems shine in dark caves.
+static func gem_material(type: String) -> StandardMaterial3D:
+	if not _gem_mats.has(type):
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		m.roughness = 0.15
+		m.metallic_specular = 0.9
+		m.emission_enabled = true
+		m.emission = ORE_COLORS.get(type, Color.WHITE)
+		m.emission_energy_multiplier = 0.9
+		_gem_mats[type] = m
+	return _gem_mats[type]
+
+
+## Ore vein: a dark rock with chunks of metal, or a rock crowned with crystals (gems).
+## Returns a Node3D with one or two mesh instances.
+static func ore_node(type: String, variant: int) -> Node3D:
+	var root := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3000 + variant * 13 + type.hash() % 1000
+	var base := MeshBuilder.new(variant + 120)
+	var rock := Color(0.34, 0.32, 0.31)
+	base.add(MeshBuilder.sphere(0.7, 8, 5), Transform3D(Basis().scaled(Vector3(1.0, 0.75, 0.9)), Vector3(0, 0.3, 0)), rock, 0.06, 0.22)
+	var col: Color = ORE_COLORS[type]
+	if type in Items.GEMS:
+		root.add_child(MeshBuilder.mesh_instance(base.commit()))
+		var cb := MeshBuilder.new(variant + 130)
+		for k in rng.randi_range(4, 6):
+			var a := rng.randf() * TAU
+			var tilt := rng.randf_range(0.15, 0.6)
+			var dir := (Vector3(cos(a) * sin(tilt), cos(tilt), sin(a) * sin(tilt))).normalized()
+			var len := rng.randf_range(0.45, 0.9)
+			var w := rng.randf_range(0.08, 0.14)
+			var start := Vector3(cos(a) * 0.25, 0.5, sin(a) * 0.25)
+			var xf := MeshBuilder.between(start, start + dir * len)
+			cb.add(MeshBuilder.cyl(w, w, len * 0.8, 6), xf.translated_local(Vector3(0, -len * 0.1, 0)), col, 0.08)
+			cb.add(MeshBuilder.cyl(w, 0.0, len * 0.3, 6), xf.translated_local(Vector3(0, len * 0.45, 0)), col.lightened(0.25), 0.05)
+		var gems := MeshBuilder.mesh_instance(cb.commit(), false)
+		gems.material_override = gem_material(type)
+		root.add_child(gems)
+		var glow := OmniLight3D.new()
+		glow.light_color = col
+		glow.light_energy = 0.7
+		glow.omni_range = 3.5
+		glow.position = Vector3(0, 0.9, 0)
+		root.add_child(glow)
+	else:
+		for k in rng.randi_range(6, 9):
+			var a := rng.randf() * TAU
+			var up := rng.randf_range(0.1, 0.9)
+			var p := Vector3(cos(a) * 0.62 * (1.0 - up * 0.4), 0.3 + up * 0.45, sin(a) * 0.55 * (1.0 - up * 0.4))
+			var sz := rng.randf_range(0.12, 0.2)
+			base.add(MeshBuilder.sphere(sz, 5, 3), Transform3D(Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU), p), col, 0.12, sz * 0.4)
+			if type == "copper" and k % 3 == 0:
+				base.add(MeshBuilder.sphere(sz * 0.6, 5, 3), Transform3D(Basis(), p + Vector3(0, sz * 0.6, 0)), Color(0.3, 0.65, 0.55), 0.1)
+		root.add_child(MeshBuilder.mesh_instance(base.commit()))
+	return root
+
+
+static func _dome_point(theta: float, phi: float, r: float, h: float, s: int) -> Vector3:
+	# periodic bumps so the dome looks like rough rock (and the seam at theta = TAU matches)
+	var w := 1.0 + sin(theta * 3.0 + s) * 0.06 + sin(theta * 7.0 + phi * 3.0 + s * 2) * 0.04 + sin(phi * 5.0 + s) * 0.03
+	return Vector3(sin(theta) * cos(phi) * r * w, sin(phi) * h * (1.0 + sin(theta * 4.0 + s) * 0.05), cos(theta) * cos(phi) * r * w)
+
+
+## One dome shell. inward = faces point inside (the cave interior).
+static func _cave_shell(r: float, h: float, s: int, inward: bool, base_col: Color) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 56
+	var rings := 16
+	var door := WorldGen.CAVE_DOOR
+	# ring -1 = a vertical skirt that reaches below the ground
+	for ring in range(-1, rings):
+		var p0 := ring * (PI / 2.0) / rings
+		var p1 := (ring + 1) * (PI / 2.0) / rings
+		for k in segs:
+			var t0 := k * TAU / segs
+			var t1 := (k + 1) * TAU / segs
+			var mid := wrapf((t0 + t1) * 0.5 - PI, -PI, PI)
+			var a := _dome_point(t0, maxf(p0, 0.0), r, h, s)
+			var b := _dome_point(t1, maxf(p0, 0.0), r, h, s)
+			var c := _dome_point(t1, p1, r, h, s)
+			var d := _dome_point(t0, p1, r, h, s)
+			if ring < 0:
+				a.y = -3.5
+				b.y = -3.5
+			# entrance: an opening facing -Z
+			if absf(mid) < door and minf(a.y, d.y) < WorldGen.CAVE_DOOR_HEIGHT * h / WorldGen.CAVE_HEIGHT:
+				continue
+			var ys := (a.y + c.y) * 0.5
+			var col := base_col.lerp(base_col.darkened(0.25), 0.5 + 0.5 * sin(t0 * 5.0 + p0 * 7.0 + s))
+			if not inward and ys > h * 0.75:
+				col = col.lerp(Color(0.3, 0.45, 0.2), smoothstep(h * 0.75, h * 0.95, ys) * 0.7) # mossy top
+			var tris := [a, b, c, a, c, d] if inward else [a, c, b, a, d, c]
+			for v in tris:
+				st.set_color(col)
+				st.add_vertex(v)
+	st.generate_normals()
+	var m := st.commit()
+	m.surface_set_material(0, MeshBuilder.material())
+	return m
+
+
+## A rock dome with an entrance (faces local -Z) and a dark inside.
+static func cave(seed_v: int) -> StaticBody3D:
+	var root := StaticBody3D.new()
+	root.set_meta("kind", "cave")
+	var s := seed_v % 997
+	var r := WorldGen.CAVE_RADIUS
+	var h := WorldGen.CAVE_HEIGHT
+	var key := s % 6
+	if not _cave_meshes.has(key):
+		var outer := _cave_shell(r, h, key, false, CAVE_ROCK)
+		var inner := _cave_shell(r - 0.45, h - 0.45, key, true, CAVE_INSIDE)
+		# boulders framing the entrance and hiding the seam with the ground
+		var mb := MeshBuilder.new(key + 500)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 900 + key
+		for k in 16:
+			var t := k * TAU / 16.0 + rng.randf_range(-0.1, 0.1)
+			if absf(wrapf(t - PI, -PI, PI)) < WorldGen.CAVE_DOOR + 0.05:
+				continue
+			var rad := rng.randf_range(0.7, 1.3)
+			mb.add(MeshBuilder.sphere(rad, 7, 4), Transform3D(Basis().scaled(Vector3(1.2, 0.7, 1.0)), Vector3(sin(t) * (r + 0.2), rad * 0.2, cos(t) * (r + 0.2))), CAVE_ROCK.darkened(rng.randf_range(0.0, 0.2)), 0.06, rad * 0.3)
+		# rocks framing the entrance: up both sides and along its top edge
+		var top_phi := asin(clampf(WorldGen.CAVE_DOOR_HEIGHT / h, 0.0, 1.0))
+		for side in [-1, 1]:
+			var t: float = PI + side * (WorldGen.CAVE_DOOR + 0.04)
+			for k in 4:
+				var ph := top_phi * k / 3.0
+				var at := _dome_point(t, ph, r - 0.2, h - 0.2, key)
+				var rr := 0.75 - k * 0.07
+				mb.add(MeshBuilder.sphere(rr, 7, 4), Transform3D(Basis(Vector3.UP, t), at), CAVE_ROCK.darkened(0.05 * k), 0.06, rr * 0.3)
+		for k in 6:
+			var t: float = PI - WorldGen.CAVE_DOOR + (2.0 * WorldGen.CAVE_DOOR) * k / 5.0
+			var at := _dome_point(t, top_phi, r - 0.2, h - 0.2, key)
+			mb.add(MeshBuilder.sphere(0.6, 7, 4), Transform3D(Basis(Vector3.UP, t), at + Vector3(0, 0.25, 0)), CAVE_ROCK.darkened(0.08), 0.06, 0.2)
+		var rocks := mb.commit()
+		# collision shapes are built once per variant and shared by every cave
+		var shapes: Array = []
+		for m in [outer, inner]:
+			var shape: ConcavePolygonShape3D = m.create_trimesh_shape()
+			shape.backface_collision = true
+			shapes.append(shape)
+		shapes.append(rocks.create_trimesh_shape())
+		_cave_meshes[key] = [outer, inner, rocks, shapes]
+	var meshes: Array = _cave_meshes[key]
+	var outer_mi := MeshBuilder.mesh_instance(meshes[0])
+	root.add_child(outer_mi)
+	root.add_child(MeshBuilder.mesh_instance(meshes[1]))
+	root.add_child(MeshBuilder.mesh_instance(meshes[2]))
+	# walls: the outer shell stops you outside, the inner one inside, plus the door rocks
+	for shape in meshes[3]:
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		root.add_child(cs)
+	# a dim warm glow so the ores can be found
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.75, 0.5)
+	light.light_energy = 0.5
+	light.omni_range = r
+	light.position = Vector3(0, h * 0.6, 0)
+	root.add_child(light)
+	return root
 
 
 static func pebble_mesh(variant: int) -> ArrayMesh:

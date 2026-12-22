@@ -15,14 +15,15 @@ Every asset is either generated in code or free to use:
 Open the folder in Godot 4.7 and press **Play**.
 
 1. **Start Playing** asks you to log in or create an account.
-2. Leave the server as `127.0.0.1` and tick **Start a server on this PC**. The game then starts a
-   headless server in the background, and stops it again when you quit.
+   The online server is already filled in, and your account is saved there.
+2. To play offline instead, enter `127.0.0.1` as the server and tick **Start a server on this PC**.
+   The game then starts a headless server in the background, and stops it again when you quit.
 3. Create a kingdom (you get a 6-digit PIN) or join one with a PIN.
 
 ### Online server (LeoCloud)
 
-A dedicated server runs on LeoCloud. On the login screen enter this server address and
-leave **Start a server on this PC** unticked:
+A dedicated server runs on LeoCloud. The game uses it by default
+(`OFFICIAL_SERVER` in `scripts/autoload/settings.gd`):
 
 ```
 wss://it220215.cloud.htl-leonding.ac.at/stick-kingdoms
@@ -91,6 +92,10 @@ salted and hashed.
   follow the players around.
 - You start with an axe and a pickaxe. A tree or stone takes 4 hits with the right tool, or 10 by
   hand, and drops 1 wood or 1 stone. Harvested trees and stones grow back after 5 minutes.
+- Caves (rock domes with an entrance, about 1 in 25 chunks, never near spawn) hold ore you
+  can only mine with a pickaxe: iron and copper are common (about 38% each), gold is rare
+  (about 11%), and diamonds, emeralds and rubies are the rarest (about 4% each). Gems glow in
+  the dark. Mined ore grows back after 5 minutes. You can't build inside a cave.
 - Axes and pickaxes break after 20 trees or stones. Swords break after 50 hits.
 - Crafting:
   - House: 4 wood + 2 stone
@@ -120,7 +125,8 @@ scripts/game/      client game scene and local player controller
 scripts/ui/        theme, main menu, HUD, inventory/crafting, settings
 tests/             check.tscn (compiles every script), net_test.tscn (end-to-end against a
                    running server), visual_test.tscn (windowed screenshots),
-                   grip_test.tscn (close-ups of the held tools)
+                   grip_test.tscn (close-ups of the held tools), cave_test.tscn (cave pictures
+                   and ore rarity statistics)
 ```
 
 To run the tests, start a server first (`--time-scale=8` for the night part of net_test), then:

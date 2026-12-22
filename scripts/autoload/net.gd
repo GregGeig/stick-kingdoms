@@ -39,6 +39,7 @@ var username := ""
 var logged_in := false
 var my_kingdoms: Array = []
 var current_pin := ""
+var connected_address := "" # the address given to connect_to
 var inventory: Array = []
 var selected := 0
 var hunger := 100.0
@@ -85,6 +86,7 @@ func host(port: int = PORT, websocket: bool = false) -> Error:
 
 func connect_to(address: String) -> Error:
 	close()
+	connected_address = address
 	var addr := address.strip_edges()
 	# an address with a path but no scheme ("host/path" or "//host/path") is a WebSocket
 	# server behind HTTPS, e.g. it220215.cloud.htl-leonding.ac.at/stick-kingdoms
@@ -133,14 +135,29 @@ func start_local_server() -> bool:
 	var args := PackedStringArray(["--headless"])
 	if OS.has_feature("editor"):
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
-	args.append_array(["--", "--server"])
+	DirAccess.remove_absolute(_stop_file_path())
+	args.append_array(["--", "--server", "--stop-file=" + _stop_file_path()])
 	_local_server_pid = OS.create_process(OS.get_executable_path(), args)
 	return _local_server_pid > 0
 
 
+func _stop_file_path() -> String:
+	return ProjectSettings.globalize_path("user://stop_server_%d" % OS.get_process_id())
+
+
+## Asks the local server to save and quit. OS.kill would lose everything since the last
+## autosave, so it is only the fallback for a server that doesn't react.
 func stop_local_server() -> void:
 	if _local_server_pid > 0 and OS.is_process_running(_local_server_pid):
-		OS.kill(_local_server_pid)
+		var f := FileAccess.open(_stop_file_path(), FileAccess.WRITE)
+		if f:
+			f.close()
+			var deadline := Time.get_ticks_msec() + 3000
+			while OS.is_process_running(_local_server_pid) and Time.get_ticks_msec() < deadline:
+				OS.delay_msec(20)
+		if OS.is_process_running(_local_server_pid):
+			OS.kill(_local_server_pid)
+		DirAccess.remove_absolute(_stop_file_path())
 	_local_server_pid = -1
 
 

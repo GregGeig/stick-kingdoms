@@ -36,6 +36,23 @@ func _draw() -> void:
 			_poly(pts, stone, outline)
 			draw_polyline(PackedVector2Array([Vector2(28, 38), Vector2(48, 50), Vector2(76, 34)]), stone_d, 3)
 			draw_line(Vector2(48, 50), Vector2(52, 78), stone_d, 3)
+		"iron", "copper", "gold":
+			var c: Color = Models.ORE_COLORS[item_id]
+			_poly(_blob(Vector2(50, 56), 34, 26), Color(0.36, 0.34, 0.33), outline)
+			for p in [Vector2(36, 48), Vector2(58, 44), Vector2(48, 66), Vector2(68, 62), Vector2(30, 64)]:
+				draw_circle(p, 8, c.darkened(0.3))
+				draw_circle(p - Vector2(1.5, 1.5), 6, c)
+			if item_id == "gold":
+				draw_circle(Vector2(56, 42), 2.5, Color(1, 1, 0.85))
+		"diamond", "emerald", "ruby":
+			var c: Color = Models.ORE_COLORS[item_id]
+			var gem := PackedVector2Array([Vector2(30, 34), Vector2(70, 34), Vector2(86, 50), Vector2(50, 90), Vector2(14, 50)])
+			_poly(gem, c, outline)
+			_poly(PackedVector2Array([Vector2(30, 34), Vector2(70, 34), Vector2(60, 50), Vector2(40, 50)]), c.lightened(0.35), c.darkened(0.3))
+			draw_line(Vector2(14, 50), Vector2(86, 50), c.darkened(0.3), 2)
+			draw_line(Vector2(40, 50), Vector2(50, 90), c.darkened(0.3), 2)
+			draw_line(Vector2(60, 50), Vector2(50, 90), c.darkened(0.3), 2)
+			draw_circle(Vector2(38, 40), 3, Color(1, 1, 1, 0.9))
 		"axe":
 			draw_line(Vector2(28, 88), Vector2(64, 16), outline, 12)
 			draw_line(Vector2(28, 88), Vector2(64, 16), wood, 7)

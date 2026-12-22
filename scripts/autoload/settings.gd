@@ -4,15 +4,17 @@ extends Node
 signal changed
 
 const PATH := "user://settings.cfg"
+const OFFICIAL_SERVER := "wss://it220215.cloud.htl-leonding.ac.at/stick-kingdoms"
+const NETWORK_VERSION := 2 # 2: the online server became the default
 
 var music_volume: float = 0.6
 var sfx_volume: float = 0.8
 var mouse_sensitivity: float = 0.25
 var invert_y: bool = false
 var language: String = "en"
-var server_address: String = "127.0.0.1"
+var server_address: String = OFFICIAL_SERVER
 var last_username: String = ""
-var host_local: bool = true
+var host_local: bool = false
 
 
 func _ready() -> void:
@@ -65,6 +67,13 @@ func load_settings() -> void:
 		server_address = cfg.get_value("network", "server", server_address)
 		last_username = cfg.get_value("network", "username", last_username)
 		host_local = cfg.get_value("network", "host_local", host_local)
+		if int(cfg.get_value("network", "version", 1)) < NETWORK_VERSION:
+			# settings from before the online server was the default: switch over once and
+			# forget the login that belongs to the old server
+			server_address = OFFICIAL_SERVER
+			host_local = false
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("user://session.cfg"))
+			save_settings()
 	changed.emit()
 
 
@@ -75,6 +84,7 @@ func save_settings() -> void:
 	cfg.set_value("controls", "sensitivity", mouse_sensitivity)
 	cfg.set_value("controls", "invert_y", invert_y)
 	cfg.set_value("general", "language", language)
+	cfg.set_value("network", "version", NETWORK_VERSION)
 	cfg.set_value("network", "server", server_address)
 	cfg.set_value("network", "username", last_username)
 	cfg.set_value("network", "host_local", host_local)

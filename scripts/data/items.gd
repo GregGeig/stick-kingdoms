@@ -15,6 +15,13 @@ const REACH := 4.0
 const DEFS := {
 	"wood": {"kind": "resource", "stack": 64, "icon": Color(0.55, 0.36, 0.2)},
 	"stone": {"kind": "resource", "stack": 64, "icon": Color(0.55, 0.55, 0.58)},
+	# found in caves
+	"iron": {"kind": "resource", "stack": 64, "icon": Color(0.78, 0.62, 0.52)},
+	"copper": {"kind": "resource", "stack": 64, "icon": Color(0.85, 0.48, 0.25)},
+	"gold": {"kind": "resource", "stack": 64, "icon": Color(1.0, 0.8, 0.2)},
+	"diamond": {"kind": "resource", "stack": 64, "icon": Color(0.6, 0.95, 1.0)},
+	"emerald": {"kind": "resource", "stack": 64, "icon": Color(0.15, 0.85, 0.4)},
+	"ruby": {"kind": "resource", "stack": 64, "icon": Color(0.95, 0.12, 0.25)},
 	"axe": {"kind": "tool", "stack": 1, "durability": 20, "harvests": "tree"},
 	"pickaxe": {"kind": "tool", "stack": 1, "durability": 20, "harvests": "stone"},
 	"sword": {"kind": "weapon", "stack": 1, "durability": 50},
@@ -58,6 +65,36 @@ static func is_night(t: float) -> bool:
 
 const HITS_WITH_TOOL := 4
 const HITS_BY_HAND := 10
+
+## Harvestable world objects. tool = the "harvests" value of the tool that works best,
+## hits = hits with that tool, hand = can it be broken without the tool (10 hits).
+const NODES := {
+	"tree": {"drop": "wood", "tool": "tree", "hits": 4, "hand": true},
+	"stone": {"drop": "stone", "tool": "stone", "hits": 4, "hand": true},
+	"iron": {"drop": "iron", "tool": "stone", "hits": 6, "hand": false},
+	"copper": {"drop": "copper", "tool": "stone", "hits": 6, "hand": false},
+	"gold": {"drop": "gold", "tool": "stone", "hits": 7, "hand": false},
+	"diamond": {"drop": "diamond", "tool": "stone", "hits": 9, "hand": false},
+	"emerald": {"drop": "emerald", "tool": "stone", "hits": 9, "hand": false},
+	"ruby": {"drop": "ruby", "tool": "stone", "hits": 9, "hand": false},
+}
+## How often each ore appears in caves (relative weights): iron and copper are common,
+## gold is rare, the three gems are the rarest.
+const ORE_WEIGHTS := {"iron": 38, "copper": 38, "gold": 12, "diamond": 4, "emerald": 4, "ruby": 4}
+const ORES := ["iron", "copper", "gold", "diamond", "emerald", "ruby"]
+const GEMS := ["diamond", "emerald", "ruby"]
+
+
+static func pick_ore(roll: float) -> String:
+	var total := 0
+	for o in ORE_WEIGHTS:
+		total += ORE_WEIGHTS[o]
+	var acc := 0.0
+	for o in ORES:
+		acc += float(ORE_WEIGHTS[o]) / total
+		if roll < acc:
+			return o
+	return ORES[0]
 
 
 static func def(id: String) -> Dictionary:

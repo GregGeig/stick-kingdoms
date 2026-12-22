@@ -32,6 +32,7 @@ var _save_timer := 0.0
 var _tick_acc := 0.0
 var _hunger_send := 0.0
 var rng := RandomNumberGenerator.new()
+var _stop_file := "" # --stop-file=PATH: save and quit as soon as this file exists
 var time_scale := 1.0 # dev/testing: --time-scale=N makes days pass N times faster
 
 
@@ -40,6 +41,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--time-scale="):
 			time_scale = maxf(0.01, float(a.get_slice("=", 1)))
+		elif a.begins_with("--stop-file="):
+			_stop_file = a.trim_prefix("--stop-file=")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DATA_DIR))
 	accounts = _load_json(ACCOUNTS_FILE)
 	kingdoms = _load_json(KINGDOMS_FILE)
@@ -59,17 +62,42 @@ func _load_json(path: String) -> Dictionary:
 		return {}
 	var txt := FileAccess.get_file_as_string(path)
 	var data = JSON.parse_string(txt)
-	return data if data is Dictionary else {}
+	if data is Dictionary:
+		return data
+	# never overwrite an unreadable save: keep it next to the new one
+	var backup := "%s.corrupt-%d" % [path, int(Time.get_unix_time_from_system())]
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(backup))
+	printerr("[server] could not read %s, kept a copy as %s" % [path, backup])
+	return {}
+
+
+## Writes to a temporary file first, so a crash while saving can't destroy the old save.
+func _write_file(path: String, text: String) -> bool:
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		printerr("[server] could not write %s (error %d)" % [tmp, FileAccess.get_open_error()])
+		return false
+	f.store_string(text)
+	f.flush()
+	var err := f.get_error()
+	f.close()
+	if err == OK:
+		err = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+	if err != OK:
+		printerr("[server] could not save %s (error %d)" % [path, err])
+	return err == OK
+
+
+## Accounts are saved right away: losing one means the player can't log in any more.
+func _save_accounts() -> bool:
+	return _write_file(ACCOUNTS_FILE, JSON.stringify(accounts, "\t"))
 
 
 func _save_all() -> void:
-	var f := FileAccess.open(ACCOUNTS_FILE, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(accounts, "\t"))
-	f = FileAccess.open(KINGDOMS_FILE, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(kingdoms))
-	_dirty = false
+	var accounts_ok := _save_accounts()
+	var kingdoms_ok := _write_file(KINGDOMS_FILE, JSON.stringify(kingdoms))
+	_dirty = not (accounts_ok and kingdoms_ok) # failed: try again at the next autosave
 
 
 ## JSON turns ints into floats: normalise inventory stacks.
@@ -126,7 +154,6 @@ func register(peer: int, user: String, password: String) -> void:
 		return
 	var salt := Crypto.new().generate_random_bytes(16).hex_encode()
 	accounts[key] = {"name": user, "salt": salt, "hash": _hash(salt, password), "token": "", "kingdoms": []}
-	_dirty = true
 	_finish_login(peer, key)
 
 
@@ -152,7 +179,8 @@ func _finish_login(peer: int, key: String) -> void:
 		return
 	var token := Crypto.new().generate_random_bytes(24).hex_encode()
 	accounts[key].token = token
-	_dirty = true
+	if not _save_accounts():
+		_dirty = true
 	sessions[peer] = {"user": key, "pin": "", "pos": Vector3.ZERO, "rot": 0.0, "moving": 0.0, "last_hit": 0.0}
 	Net.s_auth.rpc_id(peer, true, "", accounts[key].name, token, _kingdom_list(key))
 	print("[server] %s logged in (peer %d)" % [accounts[key].name, peer])
@@ -175,6 +203,8 @@ func on_peer_disconnected(peer: int) -> void:
 	if sessions.has(peer):
 		leave_kingdom(peer)
 		sessions.erase(peer)
+		if _dirty:
+			_save_all()
 	print("[server] peer %d disconnected" % peer)
 
 
@@ -203,7 +233,7 @@ func create_kingdom(peer: int) -> void:
 		"day": 1,
 	}
 	accounts[s.user].kingdoms.append(pin)
-	_dirty = true
+	_save_all()
 	Net.s_kingdom.rpc_id(peer, true, "", _kingdom_list(s.user))
 	_enter(peer, pin)
 
@@ -218,7 +248,8 @@ func join_kingdom(peer: int, pin: String) -> void:
 		return
 	if not pin in accounts[s.user].kingdoms:
 		accounts[s.user].kingdoms.append(pin)
-		_dirty = true
+		if not _save_accounts():
+			_dirty = true
 	Net.s_kingdom.rpc_id(peer, true, "", _kingdom_list(s.user))
 	_enter(peer, pin)
 
@@ -397,10 +428,11 @@ func attack(peer: int, kind: String, id: int) -> void:
 	s.last_hit = now
 	_broadcast(s.pin, "s_player_action", [peer, "attack"], peer)
 	match kind:
-		"tree", "stone":
-			_hit_node(peer, id)
 		"animal":
 			_hit_animal(peer, id)
+		_:
+			if Items.NODES.has(kind):
+				_hit_node(peer, id)
 
 
 func _hit_node(peer: int, id: int) -> void:
@@ -417,8 +449,12 @@ func _hit_node(peer: int, id: int) -> void:
 		return
 	var pd := _pd(peer)
 	var stack: Dictionary = pd.inv[pd.sel]
-	var right_tool: bool = not stack.is_empty() and Items.def(stack.id).get("harvests", "") == node.type
-	var need := Items.HITS_WITH_TOOL if right_tool else Items.HITS_BY_HAND
+	var nd: Dictionary = Items.NODES[node.type]
+	var right_tool: bool = not stack.is_empty() and Items.def(stack.id).get("harvests", "") == nd.tool
+	if not right_tool and not nd.hand:
+		_toast(peer, "TOAST_NEED_PICKAXE")
+		return
+	var need: int = int(nd.hits) if right_tool else Items.HITS_BY_HAND
 	rt.node_hits[id] = rt.node_hits.get(id, 0) + 1
 	_broadcast(s.pin, "s_node_hit", [id])
 	if rt.node_hits[id] < need:
@@ -427,7 +463,7 @@ func _hit_node(peer: int, id: int) -> void:
 	k.removed[str(id)] = Time.get_unix_time_from_system() + NODE_RESPAWN
 	_dirty = true
 	_broadcast(s.pin, "s_node", [id, false])
-	var item := "wood" if node.type == "tree" else "stone"
+	var item: String = nd.drop
 	_spawn_drop(s.pin, item, 1, node.pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)))
 	if right_tool:
 		_wear(peer, pd.sel)
@@ -547,6 +583,8 @@ static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, t
 		if flat.distance_to(Vector2(b.x, b.z)) < r + br:
 			return false
 	var now := Time.get_unix_time_from_system()
+	if not gen.caves_near(pos, r + WorldGen.CAVE_RADIUS).is_empty():
+		return false
 	for n in gen.nodes_near(pos, r + 1.0):
 		if removed.has(str(n.id)) and float(removed[str(n.id)]) > now:
 			continue
@@ -750,6 +788,10 @@ func _process(delta: float) -> void:
 	if _tick_acc >= TICK:
 		var dt := _tick_acc
 		_tick_acc = 0.0
+		if _stop_file != "" and FileAccess.file_exists(_stop_file):
+			_stop_file = ""
+			get_tree().quit() # _exit_tree saves everything
+			return
 		for pin in runtime:
 			if runtime[pin].peers.is_empty():
 				continue

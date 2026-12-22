@@ -45,6 +45,10 @@ spec:
             tcpSocket: {port: 8080}
             initialDelaySeconds: 20
             periodSeconds: 20
+          lifecycle:
+            preStop: # let the server save before it is replaced
+              exec:
+                command: ["sh", "-c", "touch /tmp/stop; sleep 5"]
           volumeMounts:
             - name: data
               mountPath: /data

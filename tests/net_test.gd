@@ -60,6 +60,7 @@ func _ready() -> void:
 	await get_tree().create_timer(0.3).timeout
 	_check(Items.count(Net.inventory, "sword") == 1, "crafted sword near station")
 	_infinite_world_checks()
+	await _cave_test()
 	await _night_test()
 	print("ALL TESTS PASSED")
 	get_tree().quit(0)
@@ -99,6 +100,45 @@ func _infinite_world_checks() -> void:
 		_check(again.size() == near.size() and again[0].id == near[0].id and again[0].pos == near[0].pos, "far chunk is deterministic")
 		_check(gen.node_by_id(near[0].id).pos == near[0].pos, "node found from its id")
 		_check(absf(gen.ground_y(spot.x, spot.z)) < 80.0, "ground exists far away")
+
+
+## Caves: ores need a pickaxe, and mining one drops the matching item.
+func _cave_test() -> void:
+	var cave := {}
+	for r in range(2, 30):
+		for cx in range(-r, r + 1):
+			for cz in range(-r, r + 1):
+				if cave.is_empty():
+					cave = gen.chunk_cave(Vector2i(cx, cz))
+	_check(not cave.is_empty() and cave.ores.size() >= 5, "found a cave with %d ores" % cave.get("ores", []).size())
+	var ore: Dictionary = cave.ores[0]
+	Net.c_state.rpc_id(1, ore.pos + Vector3(1.2, 0, 0), 0.0, 0.0)
+	await get_tree().create_timer(0.2).timeout
+	# by hand: refused
+	var empty := -1
+	for i in Items.HOTBAR_SIZE:
+		if Net.inventory[i].is_empty():
+			empty = i
+			break
+	Net.c_select.rpc_id(1, empty)
+	await get_tree().create_timer(0.2).timeout
+	var before := Items.count(Net.inventory, ore.type)
+	for h in 12:
+		Net.c_attack.rpc_id(1, ore.type, ore.id)
+		await get_tree().create_timer(0.35).timeout
+	_check(not drops.values().any(func(d): return d.item == ore.type), "%s cannot be mined by hand" % ore.type)
+	# with the pickaxe
+	Net.c_select.rpc_id(1, _slot_of("pickaxe"))
+	await get_tree().create_timer(0.2).timeout
+	for h in Items.NODES[ore.type].hits:
+		Net.c_attack.rpc_id(1, ore.type, ore.id)
+		await get_tree().create_timer(0.35).timeout
+	await get_tree().create_timer(0.3).timeout
+	for id in drops.keys():
+		Net.c_pickup.rpc_id(1, id)
+	await get_tree().create_timer(0.4).timeout
+	_check(Items.count(Net.inventory, ore.type) == before + 1, "mined 1 %s with the pickaxe" % ore.type)
+	_check(not preload("res://scripts/server/server.gd").placement_ok([], gen, {}, "campfire", cave.pos), "can't build inside a cave")
 
 
 func _harvest(type: String, count: int, slot: int) -> void:

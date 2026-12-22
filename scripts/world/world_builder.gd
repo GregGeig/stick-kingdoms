@@ -246,6 +246,10 @@ static func _ground_color(gen: WorldGen, v: Vector3, nrm: Vector3, pn: FastNoise
 	# snow (snowy biome or high up), slightly blue in the hollows
 	var snow := gen.snow_at(v.x, v.z, v.y) * (1.0 - smoothstep(0.55, 0.8, steep))
 	col = col.lerp(SNOW.lerp(SNOW_SHADE, clampf(-sh, 0.0, 1.0)), snow)
+	# rocky, dusty floor inside caves (also keeps grass out of them)
+	var cave := gen.cave_at(v.x, v.z, 0.6)
+	if not cave.is_empty():
+		col = Color(0.33, 0.29, 0.26).lerp(Color(0.25, 0.22, 0.2), clampf(sh + 0.5, 0.0, 1.0))
 	return col
 
 
@@ -260,6 +264,14 @@ static func make_resource_node(n: Dictionary) -> StaticBody3D:
 	holder.scale = Vector3.ONE * n.scale
 	body.add_child(holder)
 	var cs := CollisionShape3D.new()
+	if Items.ORES.has(n.type):
+		holder.add_child(Models.ore_node(n.type, int(n.seed) % 5))
+		var osh := SphereShape3D.new()
+		osh.radius = 0.65 * n.scale
+		cs.shape = osh
+		cs.position.y = 0.3
+		body.add_child(cs)
+		return body
 	if n.type == "tree":
 		holder.add_child(MeshBuilder.mesh_instance(Models.tree_mesh(int(n.seed) % 6, n.get("snowy", false))))
 		var sh := CylinderShape3D.new()
@@ -290,6 +302,17 @@ static func build_scenery(gen: WorldGen, parent: Node3D) -> Array:
 		parent.add_child(c)
 		clouds.append(c)
 	return clouds
+
+
+## The cave of a chunk (if any) as a rock dome with its entrance.
+static func build_chunk_cave(gen: WorldGen, c: Vector2i, parent: Node3D) -> void:
+	var cave := gen.chunk_cave(c)
+	if cave.is_empty():
+		return
+	var body := Models.cave(int(cave.seed))
+	body.position = cave.pos
+	body.rotation.y = cave.rot
+	parent.add_child(body)
 
 
 ## Decorative pebbles of one chunk.
