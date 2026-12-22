@@ -105,7 +105,7 @@ jobs:
       - name: Check that the game reaches the server
         run: |
           mkdir game && tar xzf stick-kingdoms-linux-x86_64.tar.gz -C game
-          timeout 90 game/stick-kingdoms.x86_64 --headless --script "$PWD/tests/live_check.gd"
+          timeout 60 game/stick-kingdoms.x86_64 --headless -- --check-server
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

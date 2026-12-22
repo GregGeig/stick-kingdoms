@@ -11,6 +11,9 @@ var pending_message := ""
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	if "--check-server" in args:
+		_check_server()
+		return
 	if "--server" in args or DisplayServer.get_name() == "headless" and not "--client" in args:
 		var port := Net.PORT
 		for a in args:
@@ -29,6 +32,22 @@ func _ready() -> void:
 	Net.world_init.connect(_on_world_init)
 	Net.disconnected.connect(_on_disconnected)
 	show_menu()
+
+
+## `--check-server`: connects to the online server and quits with 0 if it answers. The login
+## has to be refused, so no account is created. Used before a release is published.
+func _check_server() -> void:
+	get_tree().create_timer(45.0).timeout.connect(func():
+		print("FAIL no answer from the server")
+		get_tree().quit(1))
+	Net.remember_login = false
+	print("connecting to ", Settings.OFFICIAL_SERVER, ", error ", Net.connect_to(Settings.OFFICIAL_SERVER))
+	await Net.connection_ok
+	Net.c_login.rpc_id(1, "no-such-user", "xxxx")
+	var res: Array = await Net.auth_result
+	var ok: bool = not res[0] and res[1] == "ERR_WRONG_LOGIN"
+	print("ok   " if ok else "FAIL ", "server answered ", res)
+	get_tree().quit(0 if ok else 1)
 
 
 func _swap(node: Node) -> void:
