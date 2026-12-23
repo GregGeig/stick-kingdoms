@@ -3,7 +3,7 @@ extends Node3D
 # chests and a house door. Starts its own server with a prepared kingdom, so it needs an
 # empty user folder and refuses to run on your real saves:
 #   HOME=/some/empty/folder godot --path . res://tests/castle_play_test.tscn -- /folder/for/screenshots stairs 24601
-# Parts: stairs, chests, house, upgrades, cannons, ores (mining in a cave), menu (save slots),
+# Parts: stairs, chests, house, upgrades, cannons, catapult, ores (mining in a cave), menu (save slots),
 # craft (ore tools, rings and their slot), anvil (reforging swords),
 # plant (whip plants), map (minimap, needs no sight of the castle). Each takes well under a minute, and they can run at the
 # same time with a HOME and a port of their own.
@@ -63,6 +63,8 @@ func _ready() -> void:
 			await _house()
 		"upgrades":
 			await _upgrades()
+		"catapult":
+			await _catapult()
 		"cannons":
 			await _cannons()
 		"plant":
@@ -105,12 +107,14 @@ func _prepare_kingdom() -> void:
 	var got := {"id": 1, "type": "castle", "x": p.x, "y": gen.building_y("castle", p.x, p.z, 0.6), "z": p.z, "rot": 0.6, "owner": "nobody", "got": Items.def("castle").build_cost}
 	var buildings: Array = [got]
 	var chests := {}
+	if part == "catapult":
+		got["upgrades"] = {"catapult": true}
 	if part == "cannons":
 		got["upgrades"] = {"cannons": true}
 	if part == "upgrades":
-		chests["1"] = [Items.make_stack("iron", 64), Items.make_stack("iron", 64), Items.make_stack("iron", 11)]
-		for k in 5:
-			chests["1"].append(Items.make_stack("wood", 60))
+		chests["1"] = [Items.make_stack("iron", 64), Items.make_stack("iron", 64), Items.make_stack("iron", 31), Items.make_stack("stone", 40)]
+		for k in 8:
+			chests["1"].append(Items.make_stack("wood", 60 if k < 7 else 30))
 		# a house with a chest in it, right where the moat goes
 		var h := Items.to_world(got, Vector3(14.0, 0, 3.0))
 		h.y = gen.building_y("house", h.x, h.z, 0.6)
@@ -135,7 +139,7 @@ func _prepare_kingdom() -> void:
 		var w := Items.to_world(got, Vector3(-3, 0, -3))
 		buildings.append({"id": 2, "type": "anvil", "x": w.x, "y": got.y, "z": w.z, "rot": 0.6, "owner": "nobody"})
 	var kingdoms := {PIN: {
-		"pin": PIN, "owner": "nobody", "seed": 777, "removed": removed, "next_bid": 4, "time": 0.6 if part == "cannons" else 0.3, "day": 1,
+		"pin": PIN, "owner": "nobody", "seed": 777, "removed": removed, "next_bid": 4, "time": 0.6 if part in ["cannons", "catapult"] else 0.3, "day": 1,
 		"buildings": buildings, "chests": chests,
 		"players": {"tester": {"inv": inv, "sel": 4, "hunger": 100.0, "hp": 40.0 if part == "craft" else 100.0, "pos": [p.x, 60.0, p.z]}},
 	}}
@@ -672,7 +676,7 @@ func _upgrades() -> void:
 	await _wait(0.4)
 	_check(game.inventory_ui is UpgradeUI, "upgrade window opened")
 	await _shot("20_upgrades")
-	for u in ["cannons", "strong_door", "extra_door"]:
+	for u in ["cannons", "catapult", "strong_door", "extra_door"]:
 		for row in game.inventory_ui._rows:
 			if row.upgrade.id == u:
 				row.button.pressed.emit()
@@ -686,7 +690,7 @@ func _upgrades() -> void:
 	game.open_chest_from_chair(1)
 	await _wait(0.4)
 	_check(player.sitting and game.inventory_ui.chest_mode and not game.inventory_ui is UpgradeUI, "chest opened from the chair")
-	Net.c_chest_move.rpc_id(1, 1, Items.ALL_SLOTS + 15)
+	Net.c_chest_move.rpc_id(1, 1, Items.ALL_SLOTS + 19)
 	await _wait(0.3)
 	var house: Dictionary = game.building_by_id(2)
 	var chest: Dictionary = game.building_by_id(3)
@@ -762,6 +766,38 @@ func _upgrades() -> void:
 	castle = game.building_by_id(1)
 	_check(absf(game.gen.ground_y(probe.x, probe.z) - before) < 0.001 and absf(castle.y - y) < 0.001, "moat is still there after joining again")
 	_check(Items.UPGRADES.all(func(u): return Items.has_upgrade(castle, u.id)), "all upgrades kept")
+
+
+func _catapult() -> void:
+	var shots := []
+	var kills := []
+	Net.cannon_shot.connect(func(_i, k, p): if k == Items.CATAPULT_IDX: shots.append(p))
+	Net.animal_removed.connect(func(id, killed): if killed: kills.append(id))
+	# it leaves room to walk past, and nobody walks through it
+	_put(Vector3(2.0, 0.2, -4.6))
+	await _wait(0.4)
+	_check(await _walk(Vector3(2.4, 0, -0.8)), "past the catapult")
+	await _walk(Items.CATAPULT, 1.5)
+	_check(Vector2(_local().x - Items.CATAPULT.x, _local().z - Items.CATAPULT.z).length() > 1.0, "it is solid (%s)" % _local())
+	_check(not game.placement_ok("chest", _world(Items.CATAPULT)), "nothing can be put on it")
+	_put(Vector3(4.0, 4.6, -6.7))
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.look_at_from_position(_world(Vector3(-2.5, 3.6, -5.5)), _world(Items.CATAPULT + Vector3(0, 1.4, 0)))
+	cam.current = true
+	await _wait(0.2)
+	await _shot("27_catapult")
+	var t0 := Time.get_ticks_msec()
+	var pictured := false
+	while (kills.is_empty() or shots.size() < 2) and Time.get_ticks_msec() - t0 < 60000:
+		await _wait(0.03)
+		if shots.size() > 0 and not pictured:
+			pictured = true
+			await _wait(0.1)
+			await _shot("28_thrown")
+	_check(shots.size() >= 2 and not kills.is_empty(), "boulders hit (%d thrown, %d killed)" % [shots.size(), kills.size()])
+	_check(shots.all(func(p): return Vector2(p.x - castle.x, p.z - castle.z).length() > Items.CATAPULT_MIN - 0.1), "none on the castle")
+	cam.queue_free()
 
 
 func _cannons() -> void:

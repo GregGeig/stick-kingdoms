@@ -644,6 +644,9 @@ func _on_cannon_shot(id: int, idx: int, target: Vector3) -> void:
 	var node: Node3D = _building_nodes.get(id)
 	if node == null:
 		return
+	if idx == Items.CATAPULT_IDX:
+		_throw_boulder(node.get_node_or_null("Catapult"), target)
+		return
 	var cannon: Node3D = node.get_node_or_null("Cannon%d" % idx)
 	if cannon == null:
 		return
@@ -664,6 +667,51 @@ func _on_cannon_shot(id: int, idx: int, target: Vector3) -> void:
 	var tw := ball.create_tween()
 	tw.tween_method(fly, 0.0, 1.0, time)
 	tw.tween_callback(func(): Audio.play_at("break", target, self))
+	tw.tween_callback(ball.queue_free)
+
+
+## The catapult turns, swings its arm and is loaded again. The boulder flies as long as on the
+## server, high enough to clear the walls.
+func _throw_boulder(catapult: Node3D, target: Vector3) -> void:
+	if catapult == null:
+		return
+	var dir := target - catapult.global_position
+	catapult.global_rotation.y = atan2(-dir.x, -dir.z)
+	var arm: Node3D = catapult.get_node("Arm")
+	var stone: Node3D = arm.get_node("Load")
+	var from := catapult.to_global(Vector3(0, 3.3, -0.1))
+	Audio.play_at("catapult", from, self)
+	stone.visible = false
+	var swing := arm.create_tween()
+	swing.tween_property(arm, "rotation:x", Models.CATAPULT_THROWN, 0.14)
+	swing.tween_interval(0.7)
+	swing.tween_property(arm, "rotation:x", Models.CATAPULT_REST, 2.5)
+	swing.tween_callback(func(): stone.visible = true)
+	var ball := MeshBuilder.mesh_instance(Models.boulder_mesh())
+	add_child(ball)
+	ball.global_position = from
+	var dist := Vector2(dir.x, dir.z).length()
+	var fly := func(t: float) -> void:
+		ball.global_position = from.lerp(target, t) + Vector3(0, 4.0 * t * (1.0 - t) * (9.0 + dist * 0.12), 0)
+		ball.rotation = Vector3(-t * 9.0, 0, t * 3.0)
+	var tw := ball.create_tween()
+	tw.tween_method(fly, 0.0, 1.0, Items.boulder_time(dist))
+	tw.tween_callback(func(): Audio.play_at("boulder", target, self))
+	# it breaks into pieces that fly apart
+	tw.tween_callback(func():
+		ball.visible = false
+		for k in 7:
+			var bit := MeshBuilder.mesh_instance(Models.boulder_mesh(), false)
+			add_child(bit)
+			bit.scale = Vector3.ONE * 0.4
+			bit.global_position = target + Vector3(0, 0.2, 0)
+			var out := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 7.0) * Items.CATAPULT_SPLASH * 0.8
+			var hop := func(t: float) -> void: bit.global_position = target + out * t + Vector3(0, 0.2 + 5.0 * t * (1.0 - t), 0)
+			var bt := bit.create_tween()
+			bt.tween_method(hop, 0.0, 1.0, 0.5)
+			bt.tween_property(bit, "scale", Vector3.ONE * 0.01, 0.4)
+			bt.tween_callback(bit.queue_free)
+	)
 	tw.tween_callback(ball.queue_free)
 
 

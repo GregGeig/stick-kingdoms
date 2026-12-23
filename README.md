@@ -150,6 +150,9 @@ Preview" and keeps its saves in a separate folder, so it can't touch the saves o
     - Sitting down opens the castle's upgrades. They are paid from the chest next to the chair:
       - Cannons (50 iron + 100 wood): one on each corner tower, they shoot at shadow bushes
         within 24 m on their own.
+      - Catapult (20 iron + 150 wood + 40 stone): stands in the courtyard and throws a boulder
+        over the walls every 7 seconds, 9 to 45 m far. It hurts shadow bushes and whip plants
+        within 4 m of where it lands: one boulder for a shadow bush, three for a plant.
       - Moat with drawbridge (20 iron + 200 wood): dug into the ground around the castle.
         Raise and lower the bridge with **E** at the winch inside the gate or the lever on the
         other bank. In the water, hold Space to swim and climb out.

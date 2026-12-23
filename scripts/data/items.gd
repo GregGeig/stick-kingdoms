@@ -275,6 +275,7 @@ const USES := {
 ## next to it.
 const UPGRADES := [
 	{"id": "cannons", "cost": {"iron": 50, "wood": 100}},
+	{"id": "catapult", "cost": {"iron": 20, "wood": 150, "stone": 40}},
 	{"id": "moat", "cost": {"iron": 20, "wood": 200}},
 	{"id": "strong_door", "cost": {"iron": 10}},
 	{"id": "extra_door", "cost": {"iron": 60}},
@@ -287,6 +288,23 @@ const CANNON_RANGE := 24.0
 const CANNON_COOLDOWN := 2.5
 const CANNON_DAMAGE := 3
 const CANNON_SPLASH := 2.0
+
+## The catapult (upgrade) stands in the courtyard and throws boulders over the walls: slow, but
+## far and with a big splash. It also hits whip plants.
+const CATAPULT := Vector3(4.5, 0, -2.2)
+const CATAPULT_IDX := 4 # its number in cannon messages, after the four cannons
+const CATAPULT_TARGETS := ["shadow", "plant"]
+const CATAPULT_RANGE := 45.0
+const CATAPULT_MIN := 9.0
+const CATAPULT_COOLDOWN := 7.0
+const CATAPULT_DAMAGE := 6
+const CATAPULT_SPLASH := 4.0
+
+
+## Seconds a boulder is in the air.
+static func boulder_time(dist: float) -> float:
+	return 1.0 + dist * 0.02
+
 
 ## The moat (upgrade) is a square ring around the castle, measured from its centre. Heights
 ## are relative to the castle's floor.

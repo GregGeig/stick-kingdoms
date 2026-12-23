@@ -280,7 +280,7 @@ func join_kingdom(peer: int, pin: String) -> void:
 func _rt(pin: String) -> Dictionary:
 	if not runtime.has(pin):
 		var k: Dictionary = kingdoms[pin]
-		var rt := {"gen": WorldGen.new(int(k.seed)), "peers": {}, "drops": {}, "next_drop": 1, "animals": {}, "next_animal": 1, "node_hits": {}, "animal_respawn": [], "shadow_timer": 0.0, "was_night": false, "cannon_cd": {}, "golems": {}, "golem_timer": 0.0, "golem_pause": {}, "plants": {}, "plant_timer": 0.0}
+		var rt := {"gen": WorldGen.new(int(k.seed)), "peers": {}, "drops": {}, "next_drop": 1, "animals": {}, "next_animal": 1, "node_hits": {}, "animal_respawn": [], "shadow_timer": 0.0, "was_night": false, "cannon_cd": {}, "boulders": [], "golems": {}, "golem_timer": 0.0, "golem_pause": {}, "plants": {}, "plant_timer": 0.0}
 		rt["scout"] = CaveScout.new(rt.gen, 7)
 		runtime[pin] = rt
 		# old saves: same height as the clients work out, so doors are where players see them
@@ -1127,6 +1127,49 @@ func _tick_cannons(pin: String, dt: float) -> void:
 					_hurt_enemy(pin, id, Items.CANNON_DAMAGE)
 
 
+## Catapults throw at the closest target outside the walls. The boulder needs a while, so they
+## aim ahead of what moves, and whoever is there when it lands gets hurt.
+func _tick_catapults(pin: String, dt: float) -> void:
+	var rt: Dictionary = runtime[pin]
+	for r in rt.boulders.duplicate():
+		r.t -= dt
+		if r.t > 0.0:
+			continue
+		rt.boulders.erase(r)
+		for id in rt.animals.keys():
+			if rt.animals[id].type in Items.CATAPULT_TARGETS and rt.animals[id].pos.distance_to(r.at) <= Items.CATAPULT_SPLASH:
+				_hurt_enemy(pin, id, Items.CATAPULT_DAMAGE)
+	for b in kingdoms[pin].buildings:
+		if not Items.has_upgrade(b, "catapult"):
+			continue
+		var key := Vector2i(int(b.id), Items.CATAPULT_IDX)
+		rt.cannon_cd[key] = maxf(0.0, rt.cannon_cd.get(key, 1.0) - dt)
+		if rt.cannon_cd[key] > 0.0:
+			continue
+		var best := Items.CATAPULT_RANGE
+		var at := Vector3.INF
+		for id in rt.animals:
+			var a: Dictionary = rt.animals[id]
+			if not a.type in Items.CATAPULT_TARGETS:
+				continue
+			var d := Vector2(a.pos.x - b.x, a.pos.z - b.z).length()
+			if d < best and d >= Items.CATAPULT_MIN:
+				best = d
+				at = a.pos + a.get("vel", Vector3.ZERO) * Items.boulder_time(d)
+		if at == Vector3.INF:
+			continue
+		# not onto the castle itself
+		var off := Vector3(at.x - b.x, 0, at.z - b.z)
+		if off.length() < Items.CATAPULT_MIN:
+			off = (off if off.length() > 0.1 else Vector3.FORWARD).normalized() * Items.CATAPULT_MIN
+			at = Vector3(b.x, 0, b.z) + off
+		at.y = rt.gen.ground_y(at.x, at.z)
+		rt.cannon_cd[key] = Items.CATAPULT_COOLDOWN
+		var from := Items.to_world(b, Items.CATAPULT)
+		rt.boulders.append({"t": Items.boulder_time(Vector2(at.x - from.x, at.z - from.z).length()), "at": at})
+		_broadcast(pin, "s_cannon", [int(b.id), Items.CATAPULT_IDX, at])
+
+
 func _tick_animals(pin: String, dt: float) -> void:
 	var rt: Dictionary = runtime[pin]
 	var gen: WorldGen = rt.gen
@@ -1151,7 +1194,9 @@ func _tick_animals(pin: String, dt: float) -> void:
 				a.pos = np
 				a.target = np
 		if a.type == "shadow":
+			var before: Vector3 = a.pos
 			moving = _tick_shadow(pin, a, dt)
+			a.vel = (a.pos - before) / maxf(dt, 0.001) * Vector3(1, 0, 1)
 		elif a.type == "golem":
 			moving = _tick_golem(pin, a, dt)
 		elif a.type == "plant":
@@ -1238,6 +1283,7 @@ func _process(delta: float) -> void:
 			_tick_plant_spots(pin, dt)
 			_tick_animals(pin, dt)
 			_tick_cannons(pin, dt)
+			_tick_catapults(pin, dt)
 			_tick_nodes(pin)
 		var now_s := Time.get_ticks_msec() / 1000.0
 		for peer in sessions:

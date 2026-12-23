@@ -163,6 +163,16 @@ func _draw() -> void:
 			draw_circle(Vector2(38, 74), 17, outline)
 			draw_circle(Vector2(38, 74), 13, wood)
 			draw_circle(Vector2(38, 74), 4, wood_d)
+		"catapult":
+			draw_line(Vector2(34, 40), Vector2(20, 80), outline, 12)
+			draw_line(Vector2(34, 40), Vector2(56, 80), outline, 12)
+			draw_line(Vector2(34, 40), Vector2(20, 80), wood_d, 7)
+			draw_line(Vector2(34, 40), Vector2(56, 80), wood_d, 7)
+			draw_line(Vector2(18, 52), Vector2(76, 24), outline, 13)
+			draw_line(Vector2(19, 51), Vector2(76, 24), wood, 8)
+			_poly(PackedVector2Array([Vector2(6, 76), Vector2(80, 76), Vector2(80, 88), Vector2(6, 88)]), wood, outline)
+			draw_circle(Vector2(80, 19), 14, outline)
+			draw_circle(Vector2(80, 19), 10, stone_d)
 		"moat":
 			_poly(PackedVector2Array([Vector2(8, 58), Vector2(92, 58), Vector2(92, 88), Vector2(8, 88)]), Color(0.2, 0.5, 0.75), outline)
 			for y in [68, 78]:

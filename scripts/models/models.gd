@@ -739,6 +739,7 @@ static func castle_layout() -> Dictionary:
 		[Vector3(1.5, 2.0, 1.2), Vector3(-5.3, 1.0, -0.8)], # foot of the outer stairs
 		[Vector3(1.5, 2.0, 1.4), Vector3(-5.3, wy + 1, 6.7)], # top of the outer stairs
 		[Vector3(1.2, 2.0, 1.4), Vector3(-2.4, wy + 1, 6.7)], # exit to the walkway
+		[Vector3(2.6, 2.5, 2.6), Items.CATAPULT + Vector3(0, 1.25, 0)], # catapult
 		[Vector3(1.2, 2.0, 0.8), Vector3(2.4, top + 1, 2.1)], # top of the tower stairs
 		[Vector3(1.0, 2.0, 1.2), Vector3(0, top + 1, 3.6)], # in front of the chair
 	]
@@ -887,6 +888,9 @@ static func castle(b: Dictionary = {}) -> StaticBody3D:
 			cannon.position = t
 			cannon.rotation.y = atan2(-t.x, -t.z) # looks away from the castle
 			root.add_child(cannon)
+	if Items.has_upgrade(b, "catapult"):
+		_add_cyl_col(root, 1.0, 1.7, Items.CATAPULT + Vector3(0, 0.85, 0))
+		root.add_child(_catapult())
 	if Items.has_upgrade(b, "extra_door"):
 		_add_extra_door(root)
 	if Items.has_upgrade(b, "moat"):
@@ -1003,6 +1007,54 @@ static func _cannon_mesh() -> ArrayMesh:
 		for z in [-0.3, 0.5]:
 			mb.add(MeshBuilder.cyl(0.24, 0.24, 0.1, 10), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(sx * 0.46, 0.24, z)), WOOD, 0.05)
 	return MeshBuilder.store("cannon", mb.commit())
+
+
+const CATAPULT_REST := 0.32 # angle of its arm when loaded
+const CATAPULT_THROWN := -1.75
+
+
+## Wooden catapult that throws towards -z. "Arm" turns around x, "Arm/Load" is the boulder.
+static func _catapult() -> Node3D:
+	if not MeshBuilder.cached("catapult"):
+		var mb := MeshBuilder.new(47)
+		mb.add(MeshBuilder.cyl(1.0, 1.0, 0.16, 14), Transform3D(Basis(), Vector3(0, 0.12, 0)), WOOD_DARK, 0.04)
+		for sx in [-1, 1]:
+			mb.add(MeshBuilder.box(Vector3(0.18, 0.22, 2.2)), Transform3D(Basis(), Vector3(sx * 0.5, 0.31, 0)), WOOD, 0.05)
+			mb.stick(Vector3(sx * 0.5, 0.35, -0.75), Vector3(sx * 0.5, 1.5, -0.1), 0.09, 0.08, WOOD_DARK, 6)
+			mb.stick(Vector3(sx * 0.5, 0.35, 0.65), Vector3(sx * 0.5, 1.5, 0.0), 0.09, 0.08, WOOD_DARK, 6)
+			mb.add(MeshBuilder.cyl(0.14, 0.14, 0.1, 8), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(sx * 0.62, 1.4, -0.05)), IRON, 0.03)
+		for z in [-0.95, 0.95]:
+			mb.add(MeshBuilder.box(Vector3(1.2, 0.18, 0.18)), Transform3D(Basis(), Vector3(0, 0.45, z)), WOOD_DARK, 0.05)
+		mb.add(MeshBuilder.cyl(0.07, 0.07, 1.3, 8), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(0, 1.4, -0.05)), IRON, 0.03)
+		MeshBuilder.store("catapult", mb.commit())
+		var ab := MeshBuilder.new(48)
+		ab.stick(Vector3(0, 0, -0.75), Vector3(0, 0, 1.7), 0.11, 0.07, WOOD, 6)
+		ab.add(MeshBuilder.box(Vector3(0.6, 0.55, 0.5)), Transform3D(Basis(), Vector3(0, -0.2, -0.8)), CASTLE_STONE_DARK, 0.06)
+		ab.add(MeshBuilder.cyl(0.2, 0.36, 0.2, 10), Transform3D(Basis(), Vector3(0, 0.05, 1.75)), WOOD_DARK, 0.04)
+		for z in [0.1, 0.9]:
+			ab.add(MeshBuilder.box(Vector3(0.26, 0.24, 0.1)), Transform3D(Basis(), Vector3(0, 0, z)), IRON, 0.03)
+		MeshBuilder.store("catapult_arm", ab.commit())
+	var root := Node3D.new()
+	root.name = "Catapult"
+	root.position = Items.CATAPULT
+	root.add_child(MeshBuilder.mesh_instance(MeshBuilder.cached("catapult")))
+	var arm := Node3D.new()
+	arm.name = "Arm"
+	arm.position = Vector3(0, 1.4, -0.05)
+	arm.rotation.x = CATAPULT_REST
+	arm.add_child(MeshBuilder.mesh_instance(MeshBuilder.cached("catapult_arm")))
+	var load_stone := MeshBuilder.mesh_instance(boulder_mesh())
+	load_stone.name = "Load"
+	load_stone.position = Vector3(0, 0.36, 1.75)
+	arm.add_child(load_stone)
+	root.add_child(arm)
+	return root
+
+
+static func boulder_mesh() -> ArrayMesh:
+	if MeshBuilder.cached("boulder"):
+		return MeshBuilder.cached("boulder")
+	return MeshBuilder.store("boulder", MeshBuilder.new(49).add(MeshBuilder.sphere(0.34, 7, 5), Transform3D(), Color(0.5, 0.48, 0.47), 0.1, 0.06).commit())
 
 
 static func cannonball_mesh() -> ArrayMesh:
