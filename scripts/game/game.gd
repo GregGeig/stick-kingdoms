@@ -4,6 +4,7 @@ extends Node3D
 const Player := preload("res://scripts/game/player.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const InventoryUI := preload("res://scripts/ui/inventory_ui.gd")
+const UpgradeUI := preload("res://scripts/ui/upgrade_ui.gd")
 const SettingsPanel := preload("res://scripts/ui/settings_panel.gd")
 const ServerLogic := preload("res://scripts/server/server.gd")
 
@@ -41,6 +42,9 @@ func _ready() -> void:
 	for id in data.removed:
 		_removed[str(id)] = 1e18
 	# endless world, streamed in chunks around the player
+	for b in data.buildings:
+		if Items.has_upgrade(b, "moat"):
+			gen.add_moat(b)
 	chunks = ChunkWorld.new()
 	chunks.name = "Chunks"
 	chunks.setup(gen, _on_chunk_node_added, func(id: int): _nodes.erase(id))
@@ -73,6 +77,9 @@ func _ready() -> void:
 	Net.drop_removed.connect(_on_drop_removed)
 	Net.building_added.connect(_add_building)
 	Net.building_updated.connect(_update_building)
+	Net.door_changed.connect(_on_door)
+	Net.chest_changed.connect(_on_chest)
+	Net.cannon_shot.connect(_on_cannon_shot)
 	Net.animals_update.connect(_on_animals)
 	Net.animal_hit.connect(_on_animal_hit)
 	Net.animal_removed.connect(_on_animal_removed)
@@ -113,8 +120,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _toggle_inventory(station := false) -> void:
+func _toggle_inventory(station := false, chest := false) -> void:
 	if inventory_ui:
+		if inventory_ui.chest_mode:
+			Net.c_chest_close.rpc_id(1)
+			Audio.play("door")
 		inventory_ui.queue_free()
 		inventory_ui = null
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -122,6 +132,7 @@ func _toggle_inventory(station := false) -> void:
 		inventory_ui = InventoryUI.new()
 		inventory_ui.game = self
 		inventory_ui.station_mode = station
+		inventory_ui.chest_mode = chest
 		_ui_layer.add_child(inventory_ui)
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -220,8 +231,34 @@ func station_in_reach() -> bool:
 	return not nearest_building(player.global_position, "workbench", Items.STATION_USE_RANGE).is_empty()
 
 
-func placement_ok(type: String, pos: Vector3) -> bool:
-	return ServerLogic.placement_ok(_buildings, gen, _removed, type, pos)
+## The closest door, chest or chair in reach: {kind, idx, building} or {}.
+func nearest_use(pos: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for b in _buildings:
+		if not Items.USES.has(b.type) or Vector2(b.x - pos.x, b.z - pos.z).length() > 20.0:
+			continue
+		for u in Items.uses(b):
+			var d := Items.use_distance(b, u, pos)
+			if d <= u.reach and d < best_d:
+				best_d = d
+				best = {"kind": u.kind, "idx": u.idx, "building": b}
+	return best
+
+
+func sit_down(b: Dictionary) -> void:
+	var seat := Items.to_world(b, Vector3(0, Models.KEEP_TOP, 4.35))
+	for peer in _players:
+		if _players[peer].moving < 0.0 and _players[peer].pos.distance_to(seat) < 0.6:
+			hud.toast("TOAST_CHAIR_TAKEN")
+			return
+	player.sit(seat, float(b.rot))
+	# the upgrades are paid from the chest next to the chair: open it, the window follows
+	Net.c_chest_open.rpc_id(1, int(b.id))
+
+
+func placement_ok(type: String, pos: Vector3, rot: float = 0.0) -> bool:
+	return ServerLogic.placement_ok(_buildings, gen, _removed, type, pos, rot)
 
 
 # ================================================================ per-frame
@@ -269,7 +306,8 @@ func _process(delta: float) -> void:
 		var m: Stickman = p.model
 		m.position = m.position.lerp(p.pos, clampf(delta * 10.0, 0, 1))
 		m.rotation.y = lerp_angle(m.rotation.y, p.rot, clampf(delta * 10.0, 0, 1))
-		m.speed_factor = lerpf(m.speed_factor, p.moving, 0.2)
+		m.sitting = p.moving < 0.0
+		m.speed_factor = lerpf(m.speed_factor, maxf(p.moving, 0.0), 0.2)
 	_update_hint()
 	Net.time_of_day = fmod(Net.time_of_day + delta / Items.DAY_LENGTH, 1.0)
 	# every change makes Godot redraw the sky lighting, so don't do it each frame
@@ -285,7 +323,10 @@ func _update_hint() -> void:
 	var held := Net.held_item_id()
 	var drop := nearest_drop(player.global_position, 2.8)
 	var small := nearest_pickup(player.global_position, 2.2)
-	if drop >= 0:
+	var use := nearest_use(player.global_position)
+	if player.sitting:
+		text = tr("HINT_STAND")
+	elif drop >= 0:
 		text = tr("HINT_PICKUP") % tr(Items.name_key(_drops[drop].item))
 		if _drops[drop].n > 1:
 			text += " x%d" % _drops[drop].n
@@ -293,6 +334,18 @@ func _update_hint() -> void:
 		text = tr("HINT_PICKUP") % tr("NODE_" + String(small.type).to_upper())
 	elif held != "" and Items.def(held).has("cooks_to") and not nearest_building(player.global_position, "campfire", 3.8).is_empty():
 		text = tr("HINT_COOK") % tr(Items.name_key(held))
+	elif not use.is_empty():
+		match use.kind:
+			"door":
+				text = tr("HINT_DOOR_OPEN" if Items.door_state(use.building, use.idx) == 0 else "HINT_DOOR_CLOSE")
+			"bridge":
+				text = tr("HINT_BRIDGE_UP" if Items.door_state(use.building, use.idx) == 0 else "HINT_BRIDGE_DOWN")
+			"chest":
+				text = tr("HINT_CHEST")
+			"chair":
+				text = tr("HINT_SIT")
+		if held == "chest":
+			text += "   " + tr("HINT_PLACE")
 	elif station_in_reach():
 		text = tr("HINT_STATION")
 	elif not nearest_site(player.global_position).is_empty():
@@ -389,18 +442,17 @@ func _add_drop(id: int, item: String, n: int, pos: Vector3) -> void:
 ## A building site got materials (or was finished): rebuild it from the new data.
 func _update_building(b: Dictionary) -> void:
 	var id := int(b.id)
-	var was_done := true
-	for k in _buildings.size():
-		if int(_buildings[k].id) == id:
-			was_done = Items.building_done(_buildings[k])
-			_buildings.remove_at(k)
-			break
-	if _building_nodes.has(id):
-		_building_nodes[id].queue_free()
-		_building_nodes.erase(id)
+	var old := building_by_id(id)
+	var was_done := old.is_empty() or Items.building_done(old)
+	var new_moat := Items.has_upgrade(b, "moat") and not Items.has_upgrade(old, "moat")
+	_remove_building(id)
 	_add_building(b)
-	if not was_done and Items.building_done(b):
+	if new_moat:
+		_dig_moat(b)
+	if not was_done and Items.building_done(b) or old.get("upgrades", {}) != b.get("upgrades", {}):
 		Audio.play_at("place", Vector3(b.x, b.y, b.z), self)
+	if inventory_ui is UpgradeUI:
+		inventory_ui.refresh()
 
 
 ## Nearest unfinished building site within reach of pos.
@@ -437,18 +489,120 @@ func _add_building(b: Dictionary) -> void:
 	if _building_nodes.has(int(b.id)):
 		return
 	_buildings.append(b)
-	var node := Models.building(b.type)
+	var node := Models.building(b.type, b)
+	var moat := Items.has_upgrade(b, "moat")
 	# recomputed from the terrain so buildings always rest on the ground (also fixes old saves)
-	node.position = Vector3(b.x, gen.building_y(b.type, b.x, b.z, b.rot), b.z)
+	# (chests inside a building stand on its floor instead)
+	if not b.get("indoor", false) and not moat:
+		b.y = gen.building_y(b.type, b.x, b.z, b.rot)
+	node.position = Vector3(b.x, b.y, b.z)
 	node.rotation.y = b.rot
 	if Items.def(b.type).get("raised", false):
-		Models.add_supports(node, gen, b.type, node.position, b.rot, true)
+		Models.add_supports(node, gen, b.type, node.position, b.rot, true, moat)
+	for u in Items.uses(b):
+		if u.kind in ["door", "bridge"]:
+			Models.set_door(node, u.idx, Items.door_state(b, u.idx), false)
 	if not Items.building_done(b):
 		Models.make_site(node)
 	node.set_meta("kind", "building")
 	node.set_meta("id", int(b.id))
 	add_child(node)
 	_building_nodes[int(b.id)] = node
+
+
+func _on_door(id: int, idx: int, state: int) -> void:
+	for b in _buildings:
+		if int(b.id) != id:
+			continue
+		Items.set_door_state(b, idx, state)
+		Models.set_door(_building_nodes[id], idx, state, true)
+		for u in Items.uses(b):
+			if u.kind in ["door", "bridge"] and u.idx == idx:
+				Audio.play_at("door", Items.to_world(b, u.pos), self)
+				break
+
+
+## The server opened a chest for us, or its contents changed (the panel refreshes itself).
+## On the chair this shows the castle's upgrades, otherwise the chest.
+func _on_chest(id: int) -> void:
+	if inventory_ui != null or pause_ui != null:
+		return
+	if player.sitting:
+		inventory_ui = UpgradeUI.new()
+		inventory_ui.game = self
+		inventory_ui.castle_id = id
+		_ui_layer.add_child(inventory_ui)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		_toggle_inventory(false, true)
+		Audio.play("door")
+
+
+## From the upgrade window to the chest itself, without getting up.
+func open_chest_from_chair(id: int) -> void:
+	_toggle_inventory()
+	_toggle_inventory(false, true)
+	Net.c_chest_open.rpc_id(1, id)
+
+
+func building_by_id(id: int) -> Dictionary:
+	for b in _buildings:
+		if int(b.id) == id:
+			return b
+	return {}
+
+
+## A castle got its moat: dig it into the ground and put everything around it back on top.
+func _dig_moat(b: Dictionary) -> void:
+	gen.add_moat(b)
+	var center := Vector3(b.x, b.y, b.z)
+	chunks.rebuild(center, WorldGen.MOAT_REACH * 1.45)
+	ServerLogic.reseat(_buildings, gen)
+	for o in _buildings.duplicate():
+		if Vector2(o.x - b.x, o.z - b.z).length() < WorldGen.MOAT_REACH * 1.6:
+			_remove_building(int(o.id))
+			_add_building(o)
+	var p: Vector3 = player.global_position
+	if Items.square_distance(b, p.x, p.z) > 9.0:
+		player.global_position.y = maxf(p.y, gen.ground_y(p.x, p.z) + 0.2)
+
+
+func _remove_building(id: int) -> void:
+	for k in _buildings.size():
+		if int(_buildings[k].id) == id:
+			_buildings.remove_at(k)
+			break
+	if _building_nodes.has(id):
+		_building_nodes[id].queue_free()
+		_building_nodes.erase(id)
+
+
+## A castle cannon turns to its target, fires a ball and rolls back.
+func _on_cannon_shot(id: int, idx: int, target: Vector3) -> void:
+	var node: Node3D = _building_nodes.get(id)
+	if node == null:
+		return
+	var cannon: Node3D = node.get_node_or_null("Cannon%d" % idx)
+	if cannon == null:
+		return
+	var dir := target - cannon.global_position
+	cannon.global_rotation.y = atan2(-dir.x, -dir.z)
+	var from := cannon.to_global(Vector3(0, 0.85, -1.2))
+	Audio.play_at("cannon", from, self)
+	var place: Vector3 = Items.CANNONS[idx]
+	var recoil := cannon.create_tween()
+	recoil.tween_property(cannon, "position", place + cannon.basis.z * 0.3, 0.06)
+	recoil.tween_property(cannon, "position", place, 0.5)
+	var ball := MeshBuilder.mesh_instance(Models.cannonball_mesh())
+	add_child(ball)
+	ball.global_position = from
+	var time := clampf(dir.length() / 30.0, 0.1, 1.0)
+	var fly := func(t: float) -> void:
+		ball.global_position = from.lerp(target, t) + Vector3(0, sin(t * PI) * time * 1.5, 0)
+	var tw := ball.create_tween()
+	tw.tween_method(fly, 0.0, 1.0, time)
+	tw.tween_callback(func(): Audio.play_at("break", target, self))
+	tw.tween_callback(ball.queue_free)
 
 
 # ================================================================ animals
@@ -583,6 +737,9 @@ func _on_player_action(peer: int, action: String) -> void:
 
 
 func _on_respawned(pos: Vector3) -> void:
+	if inventory_ui and inventory_ui.chest_mode:
+		_toggle_inventory()
+	player.stand_up()
 	player.global_position = pos
 	player.velocity = Vector3.ZERO
 	hud.toast("TOAST_DEFEATED")

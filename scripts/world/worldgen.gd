@@ -29,6 +29,8 @@ var _snow_noise := FastNoiseLite.new()
 var _mountain_noise := FastNoiseLite.new()
 var _chunk_cache := {} # Vector2i -> Array of node dicts
 var _cave_cache := {} # Vector2i -> cave dict ({} = no cave)
+var _moats: Array = [] # castles with a moat, see add_moat
+var _natural := false # true while trees and caves are generated: they ignore moats
 
 
 func _init(p_seed: int) -> void:
@@ -79,7 +81,54 @@ func snow_at(x: float, z: float, h: float) -> float:
 
 
 func vertex_height(i: int, j: int) -> float:
-	return height_at(i * CELL, j * CELL)
+	var h := height_at(i * CELL, j * CELL)
+	if not _natural:
+		for m in _moats:
+			h = _moat_height(m, i * CELL, j * CELL, h)
+	return h
+
+
+const MOAT_REACH := 24.0 # the ground around a moat is evened out up to here
+
+
+## Digs the moat of a castle (a building with the "moat" upgrade) into the terrain. Server
+## and clients do this with the same data, so they agree on the ground.
+func add_moat(b: Dictionary) -> void:
+	_moats.append(b)
+	_chunk_cache.clear()
+
+
+func _moat_height(b: Dictionary, x: float, z: float, h: float) -> float:
+	if absf(x - b.x) > MOAT_REACH * 1.42 or absf(z - b.z) > MOAT_REACH * 1.42:
+		return h
+	var local := Basis(Vector3.UP, -float(b.rot)) * Vector3(x - b.x, 0, z - b.z)
+	var d := maxf(absf(local.x), absf(local.z))
+	if d < Items.MOAT_IN or d > MOAT_REACH or not cave_at(x, z, 2.0).is_empty():
+		return h
+	var bank: float = b.y + Items.MOAT_BANK
+	if d <= Items.MOAT_OUT:
+		# buildings that were there first keep standing on small islands
+		for i in b.get("islands", []):
+			if Vector2(x - i[0], z - i[1]).length() < i[2]:
+				return bank
+		return b.y + Items.MOAT_BED
+	# level bank, then slopes you can walk up and down to the natural ground
+	var lo := bank - maxf(d - 14.6, 0.0) * 0.8
+	var hi := bank + (d - Items.MOAT_OUT) * 0.8
+	if absf(local.x) < 3.5 and local.z < 0.0:
+		# level ground in front of the drawbridge
+		lo = bank - maxf(-local.z - 17.5, 0.0) * 0.7
+		hi = bank + maxf(-local.z - 17.5, 0.0) * 0.7
+	return clampf(h, lo, hi)
+
+
+## Height of the water here, NAN if there is none.
+func water_y(x: float, z: float) -> float:
+	for b in _moats:
+		var d := Items.square_distance(b, x, z)
+		if d > 8.6 and d < Items.MOAT_OUT + 1.0:
+			return b.y + Items.MOAT_WATER
+	return NAN
 
 
 ## Exact height of the terrain mesh (matches its triangulation).
@@ -131,7 +180,7 @@ func building_y(type: String, x: float, z: float, rot: float) -> float:
 
 ## True where it is too high or steep for trees, stones and animals (or inside a cave).
 func is_rough(x: float, z: float) -> bool:
-	if not cave_at(x, z, 1.5).is_empty():
+	if not cave_at(x, z, 1.5).is_empty() or not _natural and Items.in_moat(_moats, x, z):
 		return true
 	var h := ground_y(x, z)
 	if h > 21.0:
@@ -170,6 +219,8 @@ func chunk_cave(c: Vector2i) -> Dictionary:
 		return _cave_cache[c]
 	if _cave_cache.size() > _CACHE_MAX:
 		_cave_cache.clear()
+	var was_natural := _natural
+	_natural = true
 	var cave := {}
 	var rng := _chunk_rng(c, 3)
 	var roll := rng.randf()
@@ -210,6 +261,7 @@ func chunk_cave(c: Vector2i) -> Dictionary:
 					"scale": rng.randf_range(0.85, 1.15),
 					"seed": rng.randi(),
 				})
+	_natural = was_natural
 	_cave_cache[c] = cave
 	return cave
 
@@ -241,6 +293,7 @@ func chunk_nodes(c: Vector2i) -> Array:
 		return _chunk_cache[c]
 	if _chunk_cache.size() > _CACHE_MAX:
 		_chunk_cache.clear()
+	_natural = true
 	var rng := _chunk_rng(c, 1)
 	var out: Array = []
 	var taken: Array = []
@@ -297,6 +350,17 @@ func chunk_nodes(c: Vector2i) -> Array:
 	var cave := chunk_cave(c)
 	if not cave.is_empty():
 		out.append_array(cave.ores)
+	# move them along with the ground near a moat
+	if not _moats.is_empty():
+		var before := PackedFloat32Array()
+		for n in out:
+			before.append(ground_y(n.pos.x, n.pos.z))
+		_natural = false
+		for k in out.size():
+			var dy := ground_y(out[k].pos.x, out[k].pos.z) - before[k]
+			if absf(dy) > 0.001:
+				out[k].pos.y += dy
+	_natural = false
 	_chunk_cache[c] = out
 	return out
 

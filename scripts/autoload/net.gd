@@ -16,6 +16,9 @@ signal drop_added(id: int, item: String, n: int, pos: Vector3)
 signal drop_removed(id: int)
 signal building_added(data: Dictionary)
 signal building_updated(data: Dictionary)
+signal door_changed(building_id: int, idx: int, state: int)
+signal chest_changed(building_id: int)
+signal cannon_shot(building_id: int, idx: int, target: Vector3)
 signal animals_update(list: Array) # [[id, type, pos, rot, moving, sound], ...]
 signal animal_hit(id: int)
 signal animal_removed(id: int, killed: bool)
@@ -43,6 +46,7 @@ var current_pin := ""
 var connected_address := "" # the address given to connect_to
 var inventory: Array = []
 var selected := 0
+var chest: Array = [] # slots of the chest that was opened last
 var hunger := 100.0
 var health := 100.0
 var time_of_day := 0.08
@@ -240,6 +244,7 @@ func c_leave_kingdom() -> void:
 		server.leave_kingdom(multiplayer.get_remote_sender_id())
 
 
+## moving: 0 standing .. 1 running, -1 sitting on a chair.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func c_state(pos: Vector3, rot: float, moving: float) -> void:
 	if is_server:
@@ -280,6 +285,36 @@ func c_cook(building_id: int) -> void:
 func c_contribute(building_id: int) -> void:
 	if is_server:
 		server.contribute(multiplayer.get_remote_sender_id(), building_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_door(building_id: int, idx: int) -> void:
+	if is_server:
+		server.use_door(multiplayer.get_remote_sender_id(), building_id, idx)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_chest_open(building_id: int) -> void:
+	if is_server:
+		server.open_chest(multiplayer.get_remote_sender_id(), building_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_chest_close() -> void:
+	if is_server:
+		server.close_chest(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_chest_move(from: int, to: int) -> void:
+	if is_server:
+		server.chest_move(multiplayer.get_remote_sender_id(), from, to)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_upgrade(building_id: int, upgrade: String) -> void:
+	if is_server:
+		server.buy_upgrade(multiplayer.get_remote_sender_id(), building_id, upgrade)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -394,6 +429,22 @@ func s_building(data: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func s_building_update(data: Dictionary) -> void:
 	building_updated.emit(data)
+
+
+@rpc("authority", "call_remote", "reliable")
+func s_door(building_id: int, idx: int, state: int) -> void:
+	door_changed.emit(building_id, idx, state)
+
+
+@rpc("authority", "call_remote", "reliable")
+func s_chest(building_id: int, slots: Array) -> void:
+	chest = slots
+	chest_changed.emit(building_id)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func s_cannon(building_id: int, idx: int, target: Vector3) -> void:
+	cannon_shot.emit(building_id, idx, target)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

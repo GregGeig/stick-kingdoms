@@ -5,6 +5,8 @@ var game
 ## true when opened with E at a tool station: lists only tool recipes (which can only be
 ## crafted there). The TAB inventory lists only the recipes that need no station.
 var station_mode := false
+## true when a chest is open: its slots take the place of the crafting list.
+var chest_mode := false
 var _slots: Array[ItemSlot] = []
 var _picked := -1
 var _craft_rows: Array = [] # [{recipe, button, note}]
@@ -20,7 +22,8 @@ func _ready() -> void:
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 34)
 	box.add_child(cols)
-	cols.add_child(_build_crafting())
+	_slots.resize(Items.TOTAL_SLOTS + (Items.CHEST_SLOTS if chest_mode else 0))
+	cols.add_child(_build_chest() if chest_mode else _build_crafting())
 	cols.add_child(VSeparator.new())
 	cols.add_child(_build_inventory())
 	cols.add_child(VSeparator.new())
@@ -30,6 +33,7 @@ func _ready() -> void:
 	hint.modulate = Color(1, 1, 1, 0.75)
 	box.add_child(hint)
 	Net.inventory_changed.connect(refresh)
+	Net.chest_changed.connect(func(_id): refresh())
 	refresh()
 
 
@@ -74,6 +78,25 @@ func _build_crafting() -> Control:
 	return v
 
 
+## The open chest: slots after the inventory's.
+func _build_chest() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	v.add_child(UIStyle.heading("ITEM_CHEST", 34))
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	v.add_child(grid)
+	for k in Items.CHEST_SLOTS:
+		var idx := Items.TOTAL_SLOTS + k
+		var s := ItemSlot.new(idx, 80)
+		s.clicked.connect(_on_slot)
+		grid.add_child(s)
+		_slots[idx] = s
+	return v
+
+
 func _build_inventory() -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
@@ -83,7 +106,6 @@ func _build_inventory() -> Control:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	v.add_child(grid)
-	_slots.resize(Items.TOTAL_SLOTS)
 	for k in Items.BACKPACK_SIZE:
 		var idx := Items.HOTBAR_SIZE + k
 		var s := ItemSlot.new(idx, 80)
@@ -155,11 +177,19 @@ func _process(delta: float) -> void:
 
 func refresh() -> void:
 	for k in _slots.size():
-		var st: Dictionary = Net.inventory[k] if k < Net.inventory.size() else {}
-		_slots[k].set_stack(st)
+		_slots[k].set_stack(_stack(k))
 		_slots[k].selected = k == Net.selected
 		_slots[k].picked = k == _picked
 	_refresh_crafting()
+
+
+## What lies in a slot of the inventory or, after those, of the open chest.
+func _stack(k: int) -> Dictionary:
+	var inv := Net.inventory
+	if k >= Items.TOTAL_SLOTS:
+		inv = Net.chest
+		k -= Items.TOTAL_SLOTS
+	return inv[k] if k < inv.size() else {}
 
 
 func _refresh_crafting() -> void:
@@ -179,14 +209,17 @@ func _refresh_crafting() -> void:
 			row.cost.text = tr("CRAFT_SITE_NOTE") % ", ".join(need)
 			row.cost.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var blocked: bool = r.station and not near
+		if r.has("needs") and not (game and Items.has_finished(game._buildings, r.needs)):
+			blocked = true
+			row.note.text = "CRAFT_NEEDS_CASTLE"
 		row.note.visible = blocked
 		row.button.disabled = blocked or not Items.can_afford(Net.inventory, r.cost)
 
 
 func _on_slot(index: int, button: int) -> void:
-	var st: Dictionary = Net.inventory[index]
+	var st := _stack(index)
 	if button == MOUSE_BUTTON_RIGHT:
-		if not st.is_empty() and Items.def(st.id).kind == "food":
+		if index < Items.TOTAL_SLOTS and not st.is_empty() and Items.def(st.id).kind == "food":
 			Net.c_eat.rpc_id(1, index)
 			Audio.play("eat")
 		return
@@ -198,7 +231,10 @@ func _on_slot(index: int, button: int) -> void:
 			Audio.play("click", 0.0)
 	else:
 		if _picked != index:
-			Net.c_move_slot.rpc_id(1, _picked, index)
+			if chest_mode:
+				Net.c_chest_move.rpc_id(1, _picked, index)
+			else:
+				Net.c_move_slot.rpc_id(1, _picked, index)
 			Audio.play("pickup", 0.0)
 		_picked = -1
 	refresh()

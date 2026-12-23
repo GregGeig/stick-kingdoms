@@ -1,6 +1,7 @@
 extends CharacterBody3D
 ## Local third-person stick player: movement, camera, attacking/mining, placing, picking up.
 
+const ServerLogic := preload("res://scripts/server/server.gd")
 const WALK := 4.5
 const SPRINT := 7.5
 const JUMP := 5.2
@@ -23,11 +24,13 @@ var _ghost_ok := false
 var _ghost_key := Vector3.INF
 var _ghost_y := 0.0
 var _moving := 0.0
+var sitting := false
 
 
 func _ready() -> void:
 	collision_layer = 1
 	collision_mask = 1
+	floor_snap_length = 0.3 # stay on the stairs when running down
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.3
@@ -84,9 +87,55 @@ func _unhandled_input(event: InputEvent) -> void:
 		_ghost_rot += PI / 4.0
 
 
+## Sits down on a chair at this place, facing its front.
+func sit(pos: Vector3, rot: float) -> void:
+	sitting = true
+	model.sitting = true
+	model.speed_factor = 0.0
+	velocity = Vector3.ZERO
+	global_position = pos
+	model.rotation.y = rot
+
+
+func stand_up() -> void:
+	if not sitting:
+		return
+	sitting = false
+	model.sitting = false
+	# next to the chair, not inside it
+	global_position += Basis(Vector3.UP, model.rotation.y) * Vector3(0, 0.05, -0.85)
+
+
+## Moat: walk slowly on the ground, hold jump to swim up and to climb out over the bank.
+## Returns how much slower the water makes the player.
+func _swim(locked: bool) -> float:
+	var water: float = game.gen.water_y(global_position.x, global_position.z)
+	if is_nan(water) or global_position.y > water + 1.2:
+		return 1.0
+	var deep := water - global_position.y
+	var climb := false
+	for k in get_slide_collision_count():
+		var hit := get_slide_collision(k)
+		if hit.get_collider() and hit.get_collider().get_meta("kind", "") == "ground" and hit.get_normal().y < 0.75:
+			climb = true
+	if Input.is_action_pressed("jump") and not locked and (climb or deep > 1.0):
+		velocity.y = 3.5
+	elif deep > 0.4:
+		velocity.y = maxf(velocity.y, -1.5)
+	return 0.6 if deep > 0.4 else 1.0
+
+
 func _physics_process(delta: float) -> void:
 	var locked: bool = game.ui_open()
 	spring.get_parent().rotation = Vector3(pitch, yaw, 0)
+	if sitting:
+		_moving = -1.0
+		if not locked and (Input.is_action_just_pressed("jump") or Input.get_vector("move_left", "move_right", "move_forward", "move_back") != Vector2.ZERO):
+			stand_up()
+		model.set_held(Net.held_item_id())
+		_update_ghost()
+		_send_state(delta)
+		return
 	var input := Vector2.ZERO
 	if not locked:
 		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
@@ -98,6 +147,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 	elif Input.is_action_just_pressed("jump") and not locked:
 		velocity.y = JUMP
+	spd *= _swim(locked)
 	velocity.x = move_toward(velocity.x, dir.x * spd, 40.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * spd, 40.0 * delta)
 	move_and_slide()
@@ -119,7 +169,10 @@ func _physics_process(delta: float) -> void:
 	if not locked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("attack") and _attack_cd <= 0.0:
 		_primary()
 	_update_ghost()
-	# network sync
+	_send_state(delta)
+
+
+func _send_state(delta: float) -> void:
 	_send_acc += delta
 	if _send_acc >= 1.0 / 15.0:
 		_send_acc = 0.0
@@ -173,6 +226,9 @@ func aim(max_dist: float = 12.0, areas: bool = true) -> Dictionary:
 
 
 func _interact() -> void:
+	if sitting:
+		stand_up()
+		return
 	var drop: int = game.nearest_drop(global_position, 2.8)
 	if drop >= 0:
 		Net.c_pickup.rpc_id(1, drop)
@@ -185,6 +241,16 @@ func _interact() -> void:
 		return
 	var fire: Dictionary = game.nearest_building(global_position, "campfire", 3.8)
 	var cooking := Items.def(Net.held_item_id()).has("cooks_to") and not fire.is_empty()
+	var use: Dictionary = game.nearest_use(global_position)
+	if not cooking and not use.is_empty():
+		match use.kind:
+			"door", "bridge":
+				Net.c_door.rpc_id(1, int(use.building.id), use.idx)
+			"chest":
+				Net.c_chest_open.rpc_id(1, int(use.building.id))
+			"chair":
+				game.sit_down(use.building)
+		return
 	if not cooking and game.station_in_reach():
 		game.open_station()
 		return
@@ -222,23 +288,38 @@ func _update_ghost() -> void:
 		return
 	var hit := aim(10.0, false)
 	var p: Vector3
-	if not hit.is_empty() and (hit.collider.get_meta("kind", "") == "ground" or Items.is_pickup(hit.collider.get_meta("kind", ""))) and global_position.distance_to(hit.position) < 10.0:
+	var indoor: bool = Items.def(_ghost_type).get("indoor", false)
+	var on: String = "" if hit.is_empty() else String(hit.collider.get_meta("kind", ""))
+	if (on == "ground" or Items.is_pickup(on) or indoor and on == "building" and hit.normal.y > 0.9) and global_position.distance_to(hit.position) < 10.0:
 		p = hit.position
 	else:
 		p = global_position + Basis(Vector3.UP, yaw) * Vector3(0, 0, -4.5)
 	var rot := yaw + _ghost_rot
 	# terrain sampling under big footprints is not free: redo it only when the ghost moved
 	var key := Vector3(snappedf(p.x, 0.1), snappedf(rot, 0.02), snappedf(p.z, 0.1))
-	if key != _ghost_key:
+	if indoor:
+		# chests also stand on the floors of houses and castles
+		var fy: float = ServerLogic.indoor_y(game._buildings, p, rot)
+		if is_nan(fy):
+			fy = p.y if not ServerLogic.building_at(game._buildings, p).is_empty() else game.gen.building_y(_ghost_type, p.x, p.z, rot)
+		_ghost_y = fy
+	elif key != _ghost_key:
 		_ghost_key = key
 		_ghost_y = game.gen.building_y(_ghost_type, p.x, p.z, rot)
 		if Items.def(_ghost_type).get("raised", false):
 			Models.add_supports(_ghost, game.gen, _ghost_type, Vector3(p.x, _ghost_y, p.z), rot, false)
 			_ghost.set_meta("init", false)
 	p.y = _ghost_y
+	if indoor and not game.placement_ok(_ghost_type, p, rot):
+		# too close to a wall or railing: slide to a free spot next to it
+		for k in 24:
+			var q := p + Vector3(0.15 * (1 + k / 8), 0, 0).rotated(Vector3.UP, k * TAU / 8.0)
+			if not ServerLogic.building_at(game._buildings, q).is_empty() and game.placement_ok(_ghost_type, q, rot):
+				p = q
+				break
 	_ghost.global_position = p
 	_ghost.rotation.y = rot
-	var ok: bool = game.placement_ok(_ghost_type, p) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
+	var ok: bool = game.placement_ok(_ghost_type, p, rot) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
 	if ok != _ghost_ok or _ghost.get_meta("init", false) == false:
 		_ghost_ok = ok
 		_ghost.set_meta("init", true)
@@ -253,6 +334,8 @@ func _make_ghost(type: String) -> Node3D:
 			continue
 		b.remove_child(c)
 		root.add_child(c)
+		for part in c.find_children("*", "CollisionShape3D", true, false):
+			part.free() # doors have their own
 		if c is OmniLight3D:
 			c.visible = false
 	b.free()

@@ -101,7 +101,7 @@ func _save_all() -> void:
 
 
 ## JSON turns ints into floats: normalise inventory stacks.
-static func _fix_inv(inv: Array) -> Array:
+static func _fix_inv(inv: Array, size: int = Items.TOTAL_SLOTS) -> Array:
 	var out: Array = []
 	for s in inv:
 		if s is Dictionary and not s.is_empty():
@@ -111,7 +111,7 @@ static func _fix_inv(inv: Array) -> Array:
 			out.append(c)
 		else:
 			out.append({})
-	while out.size() < Items.TOTAL_SLOTS:
+	while out.size() < size:
 		out.append({})
 	return out
 
@@ -181,7 +181,7 @@ func _finish_login(peer: int, key: String) -> void:
 	accounts[key].token = token
 	if not _save_accounts():
 		_dirty = true
-	sessions[peer] = {"user": key, "pin": "", "pos": Vector3.ZERO, "rot": 0.0, "moving": 0.0, "last_hit": 0.0}
+	sessions[peer] = {"user": key, "pin": "", "pos": Vector3.ZERO, "rot": 0.0, "moving": 0.0, "last_hit": 0.0, "chest": -1}
 	Net.s_auth.rpc_id(peer, true, "", accounts[key].name, token, _kingdom_list(key))
 	print("[server] %s logged in (peer %d)" % [accounts[key].name, peer])
 
@@ -257,8 +257,13 @@ func join_kingdom(peer: int, pin: String) -> void:
 func _rt(pin: String) -> Dictionary:
 	if not runtime.has(pin):
 		var k: Dictionary = kingdoms[pin]
-		var rt := {"gen": WorldGen.new(int(k.seed)), "peers": {}, "drops": {}, "next_drop": 1, "animals": {}, "next_animal": 1, "node_hits": {}, "animal_respawn": [], "shadow_timer": 0.0, "was_night": false}
+		var rt := {"gen": WorldGen.new(int(k.seed)), "peers": {}, "drops": {}, "next_drop": 1, "animals": {}, "next_animal": 1, "node_hits": {}, "animal_respawn": [], "shadow_timer": 0.0, "was_night": false, "cannon_cd": {}}
 		runtime[pin] = rt
+		# old saves: same height as the clients work out, so doors are where players see them
+		for b in k.buildings:
+			if Items.has_upgrade(b, "moat"):
+				rt.gen.add_moat(b)
+		reseat(k.buildings, rt.gen)
 		for i in COWS:
 			_spawn_animal(pin, "cow")
 		for i in CHICKENS:
@@ -331,6 +336,7 @@ func leave_kingdom(peer: int) -> void:
 		for p in rt.peers:
 			Net.s_player_left.rpc_id(p, peer)
 	s.pin = ""
+	s.chest = -1
 
 
 func _save_player(peer: int) -> void:
@@ -402,20 +408,184 @@ func move_slot(peer: int, from: int, to: int) -> void:
 	var pd := _pd(peer)
 	if pd.is_empty() or from == to or from < 0 or to < 0 or from >= Items.TOTAL_SLOTS or to >= Items.TOTAL_SLOTS:
 		return
-	var inv: Array = pd.inv
-	var a: Dictionary = inv[from]
-	var b: Dictionary = inv[to]
+	_move_stack(pd.inv, from, pd.inv, to)
+	_send_inv(peer)
+
+
+## Moves a stack to another slot (also between inventory and chest): merges equal items,
+## swaps different ones.
+static func _move_stack(from_inv: Array, from: int, to_inv: Array, to: int) -> void:
+	var a: Dictionary = from_inv[from]
+	var b: Dictionary = to_inv[to]
 	if not a.is_empty() and not b.is_empty() and a.id == b.id and Items.max_stack(a.id) > 1:
 		var room: int = Items.max_stack(a.id) - b.n
 		var mv: int = mini(room, a.n)
 		b.n += mv
 		a.n -= mv
 		if a.n <= 0:
-			inv[from] = {}
+			from_inv[from] = {}
 	else:
-		inv[from] = b
-		inv[to] = a
+		from_inv[from] = b
+		to_inv[to] = a
+
+
+# ================================================================ doors and chests
+
+## The building if it has such a thing to use and the player is close enough to it, else {}.
+func _usable(peer: int, building_id: int, kind: String, idx: int = 0) -> Dictionary:
+	var s := _session(peer)
+	if s.is_empty() or s.pin == "":
+		return {}
+	for b in kingdoms[s.pin].buildings:
+		if int(b.id) != building_id:
+			continue
+		for u in Items.uses(b):
+			if u.kind == kind and u.idx == idx and Items.use_distance(b, u, s.pos) <= u.reach + 1.5:
+				return b
+	return {}
+
+
+func use_door(peer: int, building_id: int, idx: int) -> void:
+	var b := _usable(peer, building_id, "door", idx)
+	if b.is_empty():
+		_use_bridge(peer, building_id, idx)
+		return
+	var s := _session(peer)
+	var state := 0
+	if Items.door_state(b, idx) == 0:
+		# swing away from the player, so the leaf never hits them
+		var local: Vector3 = Basis(Vector3.UP, -float(b.rot)) * (s.pos - Vector3(b.x, b.y, b.z))
+		for u in Items.uses(b):
+			if u.kind == "door" and u.idx == idx:
+				state = 1 if local.z < u.pos.z else -1
+	Items.set_door_state(b, idx, state)
+	_dirty = true
+	_broadcast(s.pin, "s_door", [building_id, idx, state])
+
+
+## Raises or lowers the drawbridge. A gate that stands open to the outside gets shut first,
+## it would be in the way.
+func _use_bridge(peer: int, building_id: int, idx: int) -> void:
+	var b := _usable(peer, building_id, "bridge", idx)
+	if b.is_empty():
+		return
+	var pin: String = _session(peer).pin
+	var state := 1 - Items.door_state(b, idx)
+	if state == 1 and Items.door_state(b, 0) == -1:
+		Items.set_door_state(b, 0, 0)
+		_broadcast(pin, "s_door", [building_id, 0, 0])
+	Items.set_door_state(b, idx, state)
+	_dirty = true
+	_broadcast(pin, "s_door", [building_id, idx, state])
+
+
+## Buys a castle upgrade from its chair, paid with what lies in the chest next to it.
+func buy_upgrade(peer: int, building_id: int, id: String) -> void:
+	var b := _usable(peer, building_id, "chair")
+	var u := Items.upgrade(id)
+	if b.is_empty() or u.is_empty() or Items.has_upgrade(b, id):
+		return
+	var pin: String = _session(peer).pin
+	var chest := _chest_slots(pin, building_id)
+	if not Items.can_afford(chest, u.cost):
+		_toast(peer, "TOAST_UPGRADE_MISSING")
+		return
+	for item in u.cost:
+		Items.remove(chest, item, int(u.cost[item]))
+	if not b.has("upgrades"):
+		b["upgrades"] = {}
+	b.upgrades[id] = true
+	if id == "moat":
+		_dig_moat(pin, b)
+	_dirty = true
+	_broadcast(pin, "s_building_update", [b])
+	_send_chest(pin, building_id)
+	for p in runtime[pin].peers:
+		_toast(p, "TOAST_UPGRADED", ["UPGRADE_" + id.to_upper()])
+
+
+func _dig_moat(pin: String, b: Dictionary) -> void:
+	var k: Dictionary = kingdoms[pin]
+	var gen: WorldGen = runtime[pin].gen
+	var islands: Array = []
+	for o in k.buildings:
+		if o != b and not o.get("indoor", false):
+			var r: float = Items.def(o.type).get("radius", 1.0)
+			if Items.square_distance(b, o.x, o.z) < Items.MOAT_OUT + r + 1.0:
+				islands.append([o.x, o.z, r + 0.7])
+	b["islands"] = islands
+	# trees and stones in the water and on the way to the bridge
+	var inv := Basis(Vector3.UP, -float(b.rot))
+	for n in gen.nodes_near(Vector3(b.x, 0, b.z), 24.0):
+		var local: Vector3 = inv * (n.pos - Vector3(b.x, 0, b.z))
+		if maxf(absf(local.x), absf(local.z)) < 15.0 or absf(local.x) < 3.5 and local.z < 0.0 and local.z > -20.0:
+			k.removed[str(n.id)] = 1.0e12
+			_broadcast(pin, "s_node", [int(n.id), false])
+	gen.add_moat(b)
+	reseat(k.buildings, gen)
+
+
+## Puts all buildings on the ground again after it changed (a castle with a moat keeps its
+## height, the moat is dug around it). Chests in a building move along with it. Shared with
+## the client.
+static func reseat(buildings: Array, gen: WorldGen) -> void:
+	for b in buildings:
+		if b.get("indoor", false) or Items.has_upgrade(b, "moat"):
+			continue
+		var y := gen.building_y(String(b.type), b.x, b.z, b.rot)
+		var dy: float = y - b.y
+		if absf(dy) > 0.001:
+			for c in buildings:
+				if c.get("indoor", false) and not building_at([b], Vector3(c.x, c.y, c.z)).is_empty():
+					c.y += dy
+		b.y = y
+
+
+## Contents of a chest: 20 slots, kept apart from the building so not everybody gets them.
+func _chest_slots(pin: String, building_id: int) -> Array:
+	var k: Dictionary = kingdoms[pin]
+	if not k.has("chests"):
+		k["chests"] = {}
+	var key := str(building_id)
+	k.chests[key] = _fix_inv(k.chests.get(key, []), Items.CHEST_SLOTS)
+	return k.chests[key]
+
+
+func open_chest(peer: int, building_id: int) -> void:
+	if _usable(peer, building_id, "chest").is_empty():
+		return
+	var s := _session(peer)
+	s.chest = building_id
+	Net.s_chest.rpc_id(peer, building_id, _chest_slots(s.pin, building_id))
+
+
+func close_chest(peer: int) -> void:
+	var s := _session(peer)
+	if not s.is_empty():
+		s.chest = -1
+
+
+## Slots below TOTAL_SLOTS are the player's inventory, the ones after it the open chest.
+func chest_move(peer: int, from: int, to: int) -> void:
+	var s := _session(peer)
+	var slots := Items.TOTAL_SLOTS + Items.CHEST_SLOTS
+	if s.is_empty() or s.chest < 0 or from == to or from < 0 or to < 0 or from >= slots or to >= slots:
+		return
+	if _usable(peer, s.chest, "chest").is_empty():
+		return
+	var inv: Array = _pd(peer).inv
+	var chest := _chest_slots(s.pin, s.chest)
+	var base := Items.TOTAL_SLOTS
+	_move_stack(inv if from < base else chest, from % base, inv if to < base else chest, to % base)
 	_send_inv(peer)
+	_send_chest(s.pin, s.chest)
+
+
+## Sends the contents of a chest to everybody who has it open.
+func _send_chest(pin: String, building_id: int) -> void:
+	for p in runtime[pin].peers:
+		if sessions[p].chest == building_id:
+			Net.s_chest.rpc_id(p, building_id, _chest_slots(pin, building_id))
 
 
 func attack(peer: int, kind: String, id: int) -> void:
@@ -554,6 +724,9 @@ func craft(peer: int, recipe_id: String) -> void:
 	if r.station and _near_building(s.pin, s.pos, "workbench", Items.STATION_USE_RANGE + 1.5).is_empty():
 		_toast(peer, "TOAST_NEED_STATION")
 		return
+	if r.has("needs") and not Items.has_finished(kingdoms[s.pin].buildings, r.needs):
+		_toast(peer, "TOAST_NEED_CASTLE")
+		return
 	if not Items.can_afford(pd.inv, r.cost):
 		_toast(peer, "TOAST_MISSING")
 		return
@@ -577,12 +750,15 @@ func place(peer: int, slot: int, pos: Vector3, rot: float) -> void:
 	if stack.is_empty() or Items.def(stack.id).kind != "placeable":
 		return
 	var gen: WorldGen = runtime[s.pin].gen
-	if s.pos.distance_to(pos) > 12.0 or not can_place(s.pin, stack.id, pos):
+	if s.pos.distance_to(pos) > 12.0 or not can_place(s.pin, stack.id, pos, rot):
 		_toast(peer, "TOAST_CANT_PLACE")
 		return
-	pos.y = gen.building_y(String(stack.id), pos.x, pos.z, rot)
 	var k: Dictionary = kingdoms[s.pin]
+	var inside: bool = Items.def(stack.id).get("indoor", false) and not building_at(k.buildings, pos).is_empty()
+	pos.y = indoor_y(k.buildings, pos, rot) if inside else gen.building_y(String(stack.id), pos.x, pos.z, rot)
 	var b := {"id": int(k.next_bid), "type": String(stack.id), "x": pos.x, "y": pos.y, "z": pos.z, "rot": rot, "owner": s.user}
+	if inside:
+		b["indoor"] = true
 	if Items.def(stack.id).has("build_cost"):
 		b["got"] = {}
 	k.next_bid = int(k.next_bid) + 1
@@ -639,22 +815,56 @@ func contribute(peer: int, building_id: int) -> void:
 	_dirty = true
 	if Items.building_done(site):
 		_toast(peer, "TOAST_SITE_DONE", [Items.name_key(site.type)])
+		if site.type == "castle":
+			for p in runtime[s.pin].peers:
+				_toast(p, "TOAST_CHEST_UNLOCKED")
 	else:
 		_toast(peer, "TOAST_SITE_ADDED", [moved])
 	_broadcast(s.pin, "s_building_update", [site])
 	_send_inv(peer)
 
 
-func can_place(pin: String, type: String, pos: Vector3) -> bool:
-	return placement_ok(kingdoms[pin].buildings, runtime[pin].gen, kingdoms[pin].removed, type, pos)
+## The house or finished castle this point is in (or on), or {}.
+static func building_at(buildings: Array, pos: Vector3) -> Dictionary:
+	for b in buildings:
+		if b.type in ["house", "castle"] and Items.building_done(b):
+			var half: Vector2 = Items.def(b.type).foot
+			var local := Basis(Vector3.UP, -float(b.rot)) * (pos - Vector3(b.x, b.y, b.z))
+			if absf(local.x) <= half.x and absf(local.z) <= half.y:
+				return b
+	return {}
+
+
+## Height of the floor at this point inside a building, NAN if nothing can stand there.
+static func indoor_y(buildings: Array, pos: Vector3, rot: float) -> float:
+	var b := building_at(buildings, pos)
+	if b.is_empty():
+		return NAN
+	return b.y + Models.indoor_floor(b.type, Basis(Vector3.UP, -float(b.rot)) * (pos - Vector3(b.x, b.y, b.z)), rot - float(b.rot))
+
+
+func can_place(pin: String, type: String, pos: Vector3, rot: float) -> bool:
+	return placement_ok(kingdoms[pin].buildings, runtime[pin].gen, kingdoms[pin].removed, type, pos, rot)
 
 
 ## Shared with the client for the green/red ghost preview.
-static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, type: String, pos: Vector3) -> bool:
+static func placement_ok(buildings: Array, gen: WorldGen, removed: Dictionary, type: String, pos: Vector3, rot: float = 0.0) -> bool:
 	var d := Items.def(type)
 	var r: float = d.get("radius", 1.0)
 	var flat := Vector2(pos.x, pos.z)
+	if d.get("indoor", false) and not building_at(buildings, pos).is_empty():
+		var y := indoor_y(buildings, pos, rot)
+		if is_nan(y):
+			return false
+		for b in buildings:
+			if b.type == type and Vector3(b.x, b.y, b.z).distance_to(Vector3(pos.x, y, pos.z)) < r * 2.0:
+				return false
+		return true
 	for b in buildings:
+		if Items.has_upgrade(b, "moat"):
+			var local := Basis(Vector3.UP, -float(b.rot)) * Vector3(pos.x - b.x, 0, pos.z - b.z)
+			if maxf(absf(local.x), absf(local.z)) < Items.MOAT_BRIDGE_END + r or absf(local.x) < 2.0 + r and local.z < 0.0 and local.z > -18.0 - r:
+				return false
 		var br: float = Items.def(b.type).get("radius", 1.0)
 		if flat.distance_to(Vector2(b.x, b.z)) < r + br:
 			return false
@@ -748,19 +958,14 @@ func _hit_animal(peer: int, id: int) -> void:
 	var has_sword: bool = not stack.is_empty() and stack.id == "sword"
 	if a.type == "shadow":
 		# anything hurts a shadow bush, the sword hurts most
-		a.hp -= 2 if has_sword else 1
 		if has_sword:
 			_wear(peer, pd.sel)
-		_broadcast(s.pin, "s_animal_hit", [id])
 		var back: Vector3 = a.pos - s.pos
 		back.y = 0
 		if back.length() > 0.01:
 			a.pos = a.pos + back.normalized() * 1.2
 		a.bite_cd = maxf(a.bite_cd, 0.8)
-		if a.hp <= 0:
-			rt.animals.erase(id)
-			_broadcast(s.pin, "s_animal_removed", [id, true])
-			_spawn_drop(s.pin, Items.ANIMALS.shadow.drop, 1, a.pos)
+		_hurt_shadow(s.pin, id, 2 if has_sword else 1)
 		return
 	a.hp -= Items.hunt_damage(_held(peer))
 	# a sword wears with every hit, other tools once per animal
@@ -780,6 +985,47 @@ func _hit_animal(peer: int, id: int) -> void:
 		var drop: String = Items.ANIMALS[a.type].drop
 		_spawn_drop(s.pin, drop, 2 if a.type == "cow" else 1, a.pos)
 		rt.animal_respawn.append({"type": a.type, "t": ANIMAL_RESPAWN})
+
+
+func _hurt_shadow(pin: String, id: int, damage: int) -> void:
+	var rt: Dictionary = runtime[pin]
+	var a: Dictionary = rt.animals[id]
+	a.hp -= damage
+	_broadcast(pin, "s_animal_hit", [id])
+	if a.hp <= 0:
+		rt.animals.erase(id)
+		_broadcast(pin, "s_animal_removed", [id, true])
+		_spawn_drop(pin, Items.ANIMALS.shadow.drop, 1, a.pos)
+
+
+## The cannons of castles that have them shoot at the closest shadow bush in range.
+func _tick_cannons(pin: String, dt: float) -> void:
+	var rt: Dictionary = runtime[pin]
+	for b in kingdoms[pin].buildings:
+		if not Items.has_upgrade(b, "cannons"):
+			continue
+		for i in Items.CANNONS.size():
+			var key := Vector2i(int(b.id), i)
+			rt.cannon_cd[key] = rt.cannon_cd.get(key, i * 0.4) - dt
+			if rt.cannon_cd[key] > 0.0:
+				continue
+			rt.cannon_cd[key] = 0.0
+			var from := Items.to_world(b, Items.CANNONS[i])
+			var best := Items.CANNON_RANGE
+			var at := Vector3.INF
+			for id in rt.animals:
+				var a: Dictionary = rt.animals[id]
+				var d := Vector2(a.pos.x, a.pos.z).distance_to(Vector2(from.x, from.z))
+				if a.type == "shadow" and d < best:
+					best = d
+					at = a.pos
+			if at == Vector3.INF:
+				continue
+			rt.cannon_cd[key] = Items.CANNON_COOLDOWN
+			_broadcast(pin, "s_cannon", [int(b.id), i, at])
+			for id in rt.animals.keys():
+				if rt.animals[id].type == "shadow" and rt.animals[id].pos.distance_to(at) <= Items.CANNON_SPLASH:
+					_hurt_shadow(pin, id, Items.CANNON_DAMAGE)
 
 
 func _tick_animals(pin: String, dt: float) -> void:
@@ -821,7 +1067,11 @@ func _tick_animals(pin: String, dt: float) -> void:
 			else:
 				var spd: float = Items.ANIMALS[a.type].speed * (2.3 if a.flee > 0.0 else 1.0)
 				var step := to.normalized() * minf(spd * dt, to.length())
-				a.pos += step
+				var next: Vector3 = a.pos + step
+				if Items.in_moat(kingdoms[pin].buildings, next.x, next.z) and not Items.in_moat(kingdoms[pin].buildings, a.pos.x, a.pos.z):
+					a.target = a.pos # not into the water
+				else:
+					a.pos = next
 				a.rot = lerp_angle(a.rot, atan2(-to.x, -to.z), 0.4)
 				moving = 2.0 if a.flee > 0.0 else 1.0
 		a.flee = maxf(0.0, a.flee - dt)
@@ -874,6 +1124,7 @@ func _process(delta: float) -> void:
 				continue
 			_tick_time(pin, dt)
 			_tick_animals(pin, dt)
+			_tick_cannons(pin, dt)
 			_tick_nodes(pin)
 		var now_s := Time.get_ticks_msec() / 1000.0
 		for peer in sessions:
@@ -965,8 +1216,10 @@ func _sheltered(pin: String, pos: Vector3) -> bool:
 	return false
 
 
-## Shadow bushes can't walk into houses and fear campfires.
+## Shadow bushes can't walk into houses or through a moat and fear campfires.
 func _blocked(pin: String, pos: Vector3) -> bool:
+	if Items.in_moat(kingdoms[pin].buildings, pos.x, pos.z):
+		return true
 	for b in kingdoms[pin].buildings:
 		var c := Vector3(b.x, b.y, b.z)
 		if b.type == "house" or b.type == "castle" and Items.building_done(b):

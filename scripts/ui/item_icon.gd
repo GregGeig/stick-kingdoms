@@ -99,6 +99,36 @@ func _draw() -> void:
 				_poly(PackedVector2Array([Vector2(x - 3, 42), Vector2(x + 8, 16), Vector2(x + 19, 42)]), red, outline)
 			draw_rect(Rect2(42, 66, 16, 24), Color(0.3, 0.2, 0.12))
 			draw_circle(Vector2(50, 66), 8, Color(0.3, 0.2, 0.12))
+		"chest":
+			_poly(PackedVector2Array([Vector2(14, 48), Vector2(86, 48), Vector2(86, 84), Vector2(14, 84)]), wood, outline)
+			_poly(PackedVector2Array([Vector2(14, 48), Vector2(18, 30), Vector2(30, 22), Vector2(70, 22), Vector2(82, 30), Vector2(86, 48)]), wood.darkened(0.15), outline)
+			for x in [24, 70]:
+				draw_rect(Rect2(x, 24, 7, 59), stone_d)
+			draw_line(Vector2(14, 48), Vector2(86, 48), outline, 4)
+			draw_rect(Rect2(43, 42, 14, 17), Color(0.9, 0.7, 0.2))
+			draw_circle(Vector2(50, 51), 2.5, outline)
+		"cannons":
+			draw_line(Vector2(24, 62), Vector2(84, 34), outline, 30)
+			draw_line(Vector2(26, 61), Vector2(82, 35), stone_d, 23)
+			draw_circle(Vector2(83, 34), 9, outline)
+			draw_circle(Vector2(38, 74), 17, outline)
+			draw_circle(Vector2(38, 74), 13, wood)
+			draw_circle(Vector2(38, 74), 4, wood_d)
+		"moat":
+			_poly(PackedVector2Array([Vector2(8, 58), Vector2(92, 58), Vector2(92, 88), Vector2(8, 88)]), Color(0.2, 0.5, 0.75), outline)
+			for y in [68, 78]:
+				draw_polyline(PackedVector2Array([Vector2(14, y), Vector2(28, y - 4), Vector2(42, y), Vector2(56, y - 4), Vector2(70, y), Vector2(86, y - 4)]), Color(0.7, 0.88, 1.0), 3)
+			_poly(PackedVector2Array([Vector2(14, 48), Vector2(86, 48), Vector2(86, 60), Vector2(14, 60)]), wood, outline)
+			draw_line(Vector2(18, 14), Vector2(82, 48), outline, 4)
+			draw_line(Vector2(18, 10), Vector2(18, 48), wood_d, 9)
+		"strong_door", "extra_door":
+			for x in ([30] if item_id == "strong_door" else [12, 52]):
+				_poly(PackedVector2Array([Vector2(x, 26), Vector2(x + 18, 12), Vector2(x + 36, 26), Vector2(x + 36, 90), Vector2(x, 90)]), wood_d, outline)
+				for y in [36, 70]:
+					draw_rect(Rect2(x + 3, y, 30, 10), stone)
+					draw_circle(Vector2(x + 9, y + 5), 2.5, outline)
+					draw_circle(Vector2(x + 27, y + 5), 2.5, outline)
+				draw_circle(Vector2(x + 28, 58), 3.5, Color(0.9, 0.7, 0.2))
 		"workbench":
 			_poly(PackedVector2Array([Vector2(10, 44), Vector2(90, 44), Vector2(90, 54), Vector2(10, 54)]), wood, outline)
 			draw_line(Vector2(18, 54), Vector2(18, 90), outline, 9)

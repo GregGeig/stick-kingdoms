@@ -83,7 +83,7 @@ salted and hashed.
 | Mouse | Look around, navigate the inventory |
 | Left click | Attack / mine / place a building (hold to keep swinging) |
 | Right click | Eat food |
-| E | Pick up items / cook raw meat at a campfire / use a tool station / bring materials to a castle site |
+| E | Pick up items / cook raw meat at a campfire / use a tool station / bring materials to a castle site / open doors and chests / sit down |
 | Tab | Inventory (16 slots) and crafting, with your character on the right |
 | 1-5 / mouse wheel | Choose a hotbar slot |
 | R | Rotate the building you're placing |
@@ -109,8 +109,21 @@ salted and hashed.
   - Castle: free to craft. Place it like a house: it appears as a see-through building site and
     clears the trees and stones under it. Walk up to it and press **E** to hand over materials
     (any amount, as often as you like). Once it has 300 stone, 150 wood, 20 iron, 3 gold and
-    5 diamonds it turns into a solid stone castle on a stone base, with towers, a keep and an
-    open gate. Shadow bushes can't get into a finished castle.
+    5 diamonds it turns into a solid stone castle on a stone base. Shadow bushes can't get in.
+    - The gate and the tower door open and close with **E**, like the door of a house.
+    - Second floor: stairs in the courtyard and in the big tower lead to a walkway along the
+      walls.
+    - The stairs in the big tower go on to its roof, with a chair to sit on (**E**) and a chest.
+    - Sitting down opens the castle's upgrades. They are paid from the chest next to the chair:
+      - Cannons (50 iron + 100 wood): one on each corner tower, they shoot at shadow bushes
+        within 24 m on their own.
+      - Moat with drawbridge (20 iron + 200 wood): dug into the ground around the castle.
+        Raise and lower the bridge with **E** at the winch inside the gate or the lever on the
+        other bank. In the water, hold Space to swim and climb out.
+      - Stronger door (10 iron): iron plates on the gate and the tower door.
+      - Extra door (60 iron): a second, iron gate behind the first one.
+  - Chest: 10 wood + 3 iron, once the kingdom has a finished castle. Holds 20 stacks and is shared
+    by everyone in the kingdom. It can stand outside, in a house or on any floor of a castle.
   - Tool station: 6 stone + 1 wood
   - Campfire: 3 wood
   - Sword (2 stone + 1 wood), pickaxe (1 stone + 2 wood) and axe (2 wood + 1 stone) can only be
@@ -139,7 +152,8 @@ tests/             check.tscn (compiles every script), net_test.tscn (plays agai
                    running server), visual_test.tscn (windowed screenshots),
                    grip_test.tscn (close-ups of the held tools), cave_test.tscn (cave pictures
                    and ore rarity statistics), castle_test.tscn (castle, castle site and a
-                   house on stilts)
+                   house on stilts), castle_play_test.tscn (doors, stairs, upgrades, chair and
+                   chests in the real game, starts its own server)
 ```
 
 To run the tests, start a server first (`--time-scale=8` for the night part of net_test), then:

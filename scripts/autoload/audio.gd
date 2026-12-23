@@ -94,6 +94,7 @@ static func _env(t: float, dur: float, attack: float = 0.005) -> float:
 const SFX_LEN := {
 	"chop": 0.18, "mine": 0.3, "hit": 0.14, "pickup": 0.12, "craft": 0.3, "place": 0.3,
 	"break": 0.35, "click": 0.05, "fall": 0.6, "eat": 0.3, "sizzle": 0.7, "moo": 0.9, "cluck": 0.25, "hurt": 0.25, "growl": 0.8,
+	"door": 0.4, "cannon": 0.6,
 }
 
 
@@ -136,6 +137,12 @@ static func _sample(name: String, t: float, n: float) -> float:
 			return (signf(sin(TAU * 750.0 * t)) * 0.18 * _env(fmod(t, 0.12), 0.06)) if on else 0.0
 		"hurt":
 			return (sin(TAU * (220.0 - 300.0 * t) * t) * 0.6 + n * 0.5) * _env(t, 0.25)
+		"door":
+			# creak, then a thud
+			var ph := fmod((130.0 + sin(t * 40.0) * 25.0) * t, 1.0)
+			return (ph * 2.0 - 1.0) * 0.12 * _env(t, 0.3, 0.05) + (sin(TAU * 90.0 * t) * 0.6 * _env(t - 0.25, 0.15) if t > 0.25 else 0.0)
+		"cannon":
+			return (sin(TAU * (75.0 - 40.0 * t) * t) * 0.9 + n * 0.8 * _env(t, 0.2)) * _env(t, 0.6)
 		"growl":
 			var f := 55.0 + sin(t * 30.0) * 8.0
 			var ph := fmod(f * t, 1.0)

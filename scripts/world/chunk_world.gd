@@ -69,6 +69,25 @@ func update_focus(pos: Vector3) -> void:
 			_load(next)
 
 
+## Builds the chunks within r metres again after the terrain changed there.
+func rebuild(pos: Vector3, r: float) -> void:
+	var lo := WorldGen.chunk_of(pos.x - r, pos.z - r)
+	var hi := WorldGen.chunk_of(pos.x + r, pos.z + r)
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			var cc := Vector2i(cx, cz)
+			if not _chunks.has(cc):
+				continue
+			var rec: Dictionary = _chunks[cc]
+			for id in rec.ids:
+				if node_removed.is_valid():
+					node_removed.call(id)
+			remove_child(rec.root)
+			rec.root.queue_free()
+			_chunks.erase(cc)
+			_load(cc)
+
+
 func is_loaded(pos: Vector3) -> bool:
 	return _chunks.has(WorldGen.chunk_of(pos.x, pos.z))
 

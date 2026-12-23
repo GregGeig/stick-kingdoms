@@ -7,8 +7,10 @@ const HIP_Y := 0.95
 const SHOULDER_Y := 1.4
 const LEG_LEN := 0.92
 const ARM_LEN := 0.62
+const SEAT_Y := 0.6 # hip height on a chair
 
 var speed_factor := 0.0 # 0 idle .. 1 running
+var sitting := false # on a chair: hips on the seat, legs forward
 var _phase := 0.0
 var _attack_t := -1.0
 var _held_id := ""
@@ -150,3 +152,13 @@ func _process(delta: float) -> void:
 	elif _held_id != "":
 		arm_x = 0.45 + swing * 0.3
 	arm_r.rotation = Vector3(arm_x, 0, 0.35 + idle)
+	var drop := 0.0
+	if sitting:
+		drop = HIP_Y - SEAT_Y
+		torso.position.y = SEAT_Y
+		leg_l.rotation = Vector3(1.25, 0, -0.1)
+		leg_r.rotation = Vector3(1.25, 0, 0.1)
+	leg_l.position.y = HIP_Y - drop
+	leg_r.position.y = HIP_Y - drop
+	arm_l.position.y = SHOULDER_Y - drop
+	arm_r.position.y = SHOULDER_Y - drop
