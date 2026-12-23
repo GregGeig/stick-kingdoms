@@ -13,6 +13,7 @@ const NODE_ATTEMPTS := 11 # tree/stone placement attempts per chunk
 const ID_SPAN := 2000000 # chunk coordinate range used to encode node ids
 const ID_SLOTS := 128 # max nodes per chunk
 const _CACHE_MAX := 4096
+const _HEIGHTS_MAX := 512 # chunks, 8 KB each
 # Caves go into mountainsides: a cut in the slope leads to the entrance, behind it a system
 # of tunnels and rooms goes down below the untouched mountain (cave_gen.gd).
 const Caves := preload("res://scripts/world/cave_gen.gd")
@@ -39,6 +40,9 @@ var _site_cache := {} # Vector2i -> place for an entrance ({} = none)
 var _cover_cache := {} # Vector2i -> caves that reach into the chunk
 var _no_caves := {} # chunks whose cave would be below an older building
 var _moats: Array = [] # castles with a moat, see add_moat
+var _heights := {} # Vector2i -> PackedFloat64Array, see vertex_height
+var _open := PackedFloat64Array() # the chunk used last, taken out of _heights so writing doesn't copy it
+var _open_c := Vector2i(1 << 30, 0)
 var _natural := false # true while trees and caves are generated: they ignore moats
 
 
@@ -111,7 +115,8 @@ func snow_at(x: float, z: float, h: float) -> float:
 	return maxf(snow_region(x, z), smoothstep(12.5, 15.5, h))
 
 
-func vertex_height(i: int, j: int) -> float:
+## Without moats.
+func _natural_height(i: int, j: int) -> float:
 	var h := height_at(i * CELL, j * CELL)
 	# the cut that leads to a cave's entrance; above the cave itself the mountain stays
 	var cave := chunk_cave(chunk_of(i * CELL, j * CELL))
@@ -122,10 +127,41 @@ func vertex_height(i: int, j: int) -> float:
 			# towards the entrance
 			var side := maxf(absf(p.x) - 2.2, 0.0)
 			h = minf(h, cave.entrance.y + (side * 0.25 + side * side * 0.3) * (1.0 + 3.0 * smoothstep(-5.0, 0.0, p.y)))
+	return h
+
+
+## Height of a grid point. Every point is only worked out once: placing things, the terrain mesh
+## and walking all ask for the same ones. Moats are not remembered, they can come later.
+func vertex_height(i: int, j: int) -> float:
+	var c := Vector2i(i >> 5, j >> 5) # CHUNK is 32
+	if c != _open_c:
+		_open_heights(c)
+	var k := (j & 31) * CHUNK + (i & 31)
+	var h := _open[k]
+	if is_nan(h):
+		h = _natural_height(i, j)
+		if c != _open_c: # looking for caves can ask for heights elsewhere
+			_open_heights(c)
+		_open[k] = h
 	if not _natural:
 		for m in _moats:
 			h = _moat_height(m, i * CELL, j * CELL, h)
 	return h
+
+
+func _open_heights(c: Vector2i) -> void:
+	if not _open.is_empty():
+		if _heights.size() >= _HEIGHTS_MAX:
+			_heights.clear()
+		_heights[_open_c] = _open
+	_open_c = c
+	if _heights.has(c):
+		_open = _heights[c]
+		_heights.erase(c)
+	else:
+		_open = PackedFloat64Array()
+		_open.resize(CHUNK * CHUNK)
+		_open.fill(NAN)
 
 
 const MOAT_REACH := 24.0 # the ground around a moat is evened out up to here
@@ -480,6 +516,8 @@ func keep_clear(buildings: Array) -> void:
 	_cave_cache.clear()
 	_cover_cache.clear()
 	_chunk_cache.clear()
+	_heights.clear()
+	_open.fill(NAN)
 
 
 ## Trees, stones, sticks, small rocks and ores of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
