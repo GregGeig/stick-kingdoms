@@ -22,7 +22,7 @@ func _ready() -> void:
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 34)
 	box.add_child(cols)
-	_slots.resize(Items.TOTAL_SLOTS + (Items.CHEST_SLOTS if chest_mode else 0))
+	_slots.resize(Items.ALL_SLOTS + (Items.CHEST_SLOTS if chest_mode else 0))
 	cols.add_child(_build_chest() if chest_mode else _build_crafting())
 	cols.add_child(VSeparator.new())
 	cols.add_child(_build_inventory())
@@ -42,6 +42,16 @@ func _build_crafting() -> Control:
 	v.custom_minimum_size = Vector2(440, 0)
 	v.add_theme_constant_override("separation", 8)
 	v.add_child(UIStyle.heading("STATION_TITLE" if station_mode else "CRAFT_TITLE", 34))
+	var list := v
+	if station_mode: # too many for the screen
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(470, 470)
+		v.add_child(scroll)
+		list = VBoxContainer.new()
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.add_theme_constant_override("separation", 8)
+		scroll.add_child(list)
 	for r in Items.RECIPES:
 		if bool(r.station) != station_mode:
 			continue
@@ -57,6 +67,11 @@ func _build_crafting() -> Control:
 		var cost := UIStyle.label("", 17)
 		cost.modulate = Color(1, 1, 1, 0.8)
 		txt.add_child(cost)
+		var about := ItemSlot.describe(r.id)
+		if about != "":
+			var what := UIStyle.label(about, 15, true)
+			what.modulate = Color(1, 1, 1, 0.8)
+			txt.add_child(what)
 		var note := UIStyle.label("CRAFT_NEEDS_STATION", 15)
 		note.add_theme_color_override("font_color", Color(0.7, 0.15, 0.05))
 		note.visible = false
@@ -68,7 +83,7 @@ func _build_crafting() -> Control:
 			Audio.play("craft", 0.0)
 		)
 		row.add_child(b)
-		v.add_child(row)
+		list.add_child(row)
 		_craft_rows.append({"recipe": r, "button": b, "note": note, "cost": cost})
 	if not station_mode:
 		var tip := UIStyle.label("CRAFT_TOOLS_AT_STATION", 16)
@@ -89,7 +104,7 @@ func _build_chest() -> Control:
 	grid.add_theme_constant_override("v_separation", 6)
 	v.add_child(grid)
 	for k in Items.CHEST_SLOTS:
-		var idx := Items.TOTAL_SLOTS + k
+		var idx := Items.ALL_SLOTS + k
 		var s := ItemSlot.new(idx, 80)
 		s.clicked.connect(_on_slot)
 		grid.add_child(s)
@@ -125,6 +140,15 @@ func _build_inventory() -> Control:
 		s.clicked.connect(_on_slot)
 		hb.add_child(s)
 		_slots[k] = s
+	# slot 6 is for the ring; it only shows up here, not in the hotbar while playing
+	hb.add_child(VSeparator.new())
+	var ring := ItemSlot.new(Items.ACCESSORY_SLOT, 64)
+	ring.key_hint = "6"
+	ring.empty_icon = "ring_healing"
+	ring.empty_tip = "TIP_ACCESSORY_SLOT"
+	ring.clicked.connect(_on_slot)
+	hb.add_child(ring)
+	_slots[Items.ACCESSORY_SLOT] = ring
 	return v
 
 
@@ -186,9 +210,9 @@ func refresh() -> void:
 ## What lies in a slot of the inventory or, after those, of the open chest.
 func _stack(k: int) -> Dictionary:
 	var inv := Net.inventory
-	if k >= Items.TOTAL_SLOTS:
+	if k >= Items.ALL_SLOTS:
 		inv = Net.chest
-		k -= Items.TOTAL_SLOTS
+		k -= Items.ALL_SLOTS
 	return inv[k] if k < inv.size() else {}
 
 
@@ -216,12 +240,28 @@ func _refresh_crafting() -> void:
 		row.button.disabled = blocked or not Items.can_afford(Net.inventory, r.cost)
 
 
+## Puts a ring on, or takes it off into the first free slot.
+func _wear_ring(index: int) -> void:
+	var to := Items.ACCESSORY_SLOT
+	if index == Items.ACCESSORY_SLOT:
+		to = -1
+		for k in Items.TOTAL_SLOTS:
+			if _stack(k).is_empty():
+				to = k
+				break
+	if to >= 0:
+		Net.c_move_slot.rpc_id(1, index, to)
+		Audio.play("pickup", 0.0)
+
+
 func _on_slot(index: int, button: int) -> void:
 	var st := _stack(index)
 	if button == MOUSE_BUTTON_RIGHT:
 		if index < Items.TOTAL_SLOTS and not st.is_empty() and Items.def(st.id).kind == "food":
 			Net.c_eat.rpc_id(1, index)
 			Audio.play("eat")
+		elif index < Items.ALL_SLOTS and not st.is_empty() and Items.def(st.id).kind == "accessory":
+			_wear_ring(index)
 		return
 	if button != MOUSE_BUTTON_LEFT:
 		return

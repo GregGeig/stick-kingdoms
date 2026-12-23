@@ -22,9 +22,44 @@ func _draw() -> void:
 	var wood := Color(0.62, 0.4, 0.2)
 	var wood_d := Color(0.38, 0.22, 0.1)
 	var stone := Color(0.62, 0.62, 0.66)
+	var mat: String = Items.def(item_id).get("mat", "")
+	if mat != "":
+		stone = Models.MATERIAL_COLORS[mat]
 	var stone_d := Color(0.36, 0.36, 0.4)
 	var outline := Color(0.15, 0.08, 0.04)
-	match item_id:
+	var kind := Items.base(item_id)
+	if Items.shape_name(item_id) != "":
+		kind = Items.shape_name(item_id)
+	var brass := Color(0.92, 0.72, 0.22)
+	match kind:
+		"longsword":
+			_poly(PackedVector2Array([Vector2(33, 61), Vector2(82, 8), Vector2(94, 5), Vector2(91, 17), Vector2(39, 67)]), stone, outline)
+			draw_line(Vector2(40, 60), Vector2(84, 14), stone_d, 2)
+			draw_line(Vector2(20, 48), Vector2(52, 80), outline, 10)
+			draw_line(Vector2(20, 48), Vector2(52, 80), stone_d, 6)
+			draw_line(Vector2(35, 65), Vector2(12, 90), outline, 11)
+			draw_line(Vector2(35, 65), Vector2(12, 90), wood_d, 7)
+			draw_circle(Vector2(11, 91), 7, outline)
+			draw_circle(Vector2(11, 91), 4.5, stone)
+		"katana":
+			_poly(PackedVector2Array([Vector2(34, 62), Vector2(56, 44), Vector2(75, 24), Vector2(90, 5), Vector2(86, 22), Vector2(66, 44), Vector2(40, 68)]), stone, outline)
+			draw_line(Vector2(36, 66), Vector2(12, 90), outline, 12)
+			draw_line(Vector2(36, 66), Vector2(12, 90), Color(0.2, 0.17, 0.26), 8)
+			for k in 3:
+				draw_circle(Vector2(30 - k * 7, 72 + k * 7), 2.2, Color(0.85, 0.8, 0.7))
+			draw_line(Vector2(29, 57), Vector2(45, 73), outline, 9)
+			draw_line(Vector2(30, 58), Vector2(44, 72), brass, 5)
+		"ottoman":
+			_poly(PackedVector2Array([Vector2(32, 60), Vector2(50, 48), Vector2(62, 32), Vector2(68, 14), Vector2(72, 4), Vector2(86, 22), Vector2(82, 40), Vector2(66, 58), Vector2(40, 69)]), stone, outline)
+			draw_polyline(PackedVector2Array([Vector2(38, 63), Vector2(58, 50), Vector2(70, 34), Vector2(75, 16)]), stone_d, 2)
+			draw_polyline(PackedVector2Array([Vector2(35, 65), Vector2(18, 80), Vector2(20, 93)]), outline, 12)
+			draw_polyline(PackedVector2Array([Vector2(35, 65), Vector2(18, 80), Vector2(20, 92)]), wood_d, 8)
+			draw_line(Vector2(24, 53), Vector2(47, 78), outline, 9)
+			draw_line(Vector2(25, 54), Vector2(46, 77), brass, 5)
+		"anvil":
+			_poly(PackedVector2Array([Vector2(28, 72), Vector2(72, 72), Vector2(76, 94), Vector2(24, 94)]), wood, outline)
+			_poly(PackedVector2Array([Vector2(6, 34), Vector2(30, 28), Vector2(90, 28), Vector2(90, 44), Vector2(66, 50), Vector2(64, 60), Vector2(76, 72), Vector2(26, 72), Vector2(38, 60), Vector2(36, 50), Vector2(18, 44)]), Color(0.4, 0.41, 0.46), outline)
+			draw_line(Vector2(32, 33), Vector2(86, 33), Color(0.65, 0.66, 0.72), 3)
 		"wood":
 			draw_line(Vector2(18, 70), Vector2(80, 36), outline, 30)
 			draw_line(Vector2(20, 69), Vector2(78, 37), Color(0.58, 0.27, 0.2), 24)
@@ -69,6 +104,20 @@ func _draw() -> void:
 			draw_line(Vector2(28, 52), Vector2(48, 72), wood, 6)
 			draw_line(Vector2(38, 62), Vector2(18, 84), outline, 11)
 			draw_line(Vector2(38, 62), Vector2(18, 84), wood_d, 7)
+		"ring_healing", "ring_protection", "ring_strength":
+			draw_arc(Vector2(50, 60), 25, 0, TAU, 32, outline, 15, true)
+			draw_arc(Vector2(50, 60), 25, 0, TAU, 32, Color(1.0, 0.8, 0.2), 9, true)
+			_poly(PackedVector2Array([Vector2(38, 14), Vector2(62, 14), Vector2(72, 26), Vector2(50, 46), Vector2(28, 26)]), Color(0.92, 0.1, 0.22), outline)
+			draw_line(Vector2(28, 26), Vector2(72, 26), Color(0.6, 0.02, 0.1), 2)
+			var sign_c := Color(1, 1, 1, 0.95)
+			if item_id == "ring_healing": # plus
+				draw_line(Vector2(74, 78), Vector2(96, 78), Color(0.2, 0.7, 0.25), 8)
+				draw_line(Vector2(85, 67), Vector2(85, 89), Color(0.2, 0.7, 0.25), 8)
+			elif item_id == "ring_protection": # shield
+				_poly(PackedVector2Array([Vector2(73, 66), Vector2(97, 66), Vector2(95, 82), Vector2(85, 93), Vector2(75, 82)]), Color(0.35, 0.55, 0.85), sign_c)
+			else: # blade
+				draw_line(Vector2(76, 92), Vector2(96, 66), sign_c, 7)
+				draw_line(Vector2(76, 78), Vector2(90, 90), Color(0.38, 0.22, 0.1), 5)
 		"raw_beef", "cooked_beef":
 			var c := Color(0.82, 0.28, 0.3) if item_id == "raw_beef" else Color(0.5, 0.27, 0.12)
 			_poly(_blob(Vector2(46, 52), 30, 22), c, outline)

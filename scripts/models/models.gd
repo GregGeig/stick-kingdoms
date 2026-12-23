@@ -19,28 +19,96 @@ static var _ghost_mats := {}
 
 # ---------------------------------------------------------------- tools
 
+## Colours of tool heads and blades made from ore.
+const MATERIAL_COLORS := {
+	"copper": Color(0.86, 0.47, 0.26), "iron": Color(0.84, 0.87, 0.92), "gold": Color(1.0, 0.8, 0.2),
+	"emerald": Color(0.15, 0.8, 0.4), "diamond": Color(0.55, 0.92, 1.0),
+}
+
+
 static func tool_mesh(id: String) -> ArrayMesh:
 	var key := "tool_" + id
 	if MeshBuilder.cached(key):
 		return MeshBuilder.cached(key)
 	var mb := MeshBuilder.new(3)
-	match id:
+	var head: Color = MATERIAL_COLORS.get(Items.def(id).get("mat", ""), STONE)
+	var kind := Items.base(id)
+	match Items.shape_name(id):
+		"longsword", "katana", "ottoman":
+			kind = Items.shape_name(id)
+	match kind:
+		"longsword":
+			mb.stick(Vector3(0, -0.16, 0), Vector3(0, 0.18, 0), 0.028, 0.03, WOOD_DARK)
+			mb.add(MeshBuilder.sphere(0.05, 6, 4), Transform3D(Basis(), Vector3(0, -0.19, 0)), head, 0.08)
+			mb.add(MeshBuilder.box(Vector3(0.4, 0.05, 0.06)), Transform3D(Basis(), Vector3(0, 0.2, 0)), head.darkened(0.25))
+			mb.add(MeshBuilder.box(Vector3(0.1, 0.95, 0.028)), Transform3D(Basis(), Vector3(0, 0.69, 0)), head, 0.1, 0.004)
+			mb.add(MeshBuilder.box(Vector3(0.03, 0.8, 0.036)), Transform3D(Basis(), Vector3(0, 0.62, 0)), head.darkened(0.3), 0.04)
+			mb.add(MeshBuilder.prism(Vector3(0.1, 0.17, 0.028)), Transform3D(Basis(), Vector3(0, 1.25, 0)), head, 0.1)
+		"katana":
+			var wrap := Color(0.16, 0.14, 0.2)
+			mb.stick(Vector3(0, -0.14, 0), Vector3(0, 0.18, 0), 0.027, 0.027, wrap, 6)
+			for k in 4:
+				mb.add(MeshBuilder.box(Vector3(0.03, 0.03, 0.06)), Transform3D(Basis(Vector3.BACK, PI / 4), Vector3(0, -0.08 + k * 0.07, 0)), Color(0.75, 0.7, 0.6))
+			mb.add(MeshBuilder.cyl(0.085, 0.085, 0.022, 10), Transform3D(Basis(), Vector3(0, 0.19, 0)), Color(0.8, 0.62, 0.2))
+			_curved_blade(mb, head, 0.95, 0.055, 0.05, -0.13)
+		"ottoman":
+			mb.stick(Vector3(0, 0.0, 0), Vector3(0, 0.18, 0), 0.028, 0.026, WOOD_DARK)
+			mb.stick(Vector3(0, 0.0, 0), Vector3(0.07, -0.1, 0), 0.028, 0.036, WOOD_DARK)
+			mb.add(MeshBuilder.box(Vector3(0.28, 0.035, 0.05)), Transform3D(Basis(), Vector3(0, 0.19, 0)), Color(0.92, 0.72, 0.22))
+			mb.add(MeshBuilder.box(Vector3(0.045, 0.13, 0.055)), Transform3D(Basis(), Vector3(0, 0.2, 0)), Color(0.92, 0.72, 0.22))
+			_curved_blade(mb, head, 0.85, 0.06, 0.115, -0.32)
 		"axe":
 			mb.stick(Vector3(0, -0.05, 0), Vector3(0, 0.62, 0), 0.03, 0.026, WOOD)
 			# binding + chipped stone blade
 			mb.add(MeshBuilder.cyl(0.04, 0.04, 0.08, 6), Transform3D(Basis(), Vector3(0, 0.52, 0)), TWINE)
-			mb.add(MeshBuilder.prism(Vector3(0.22, 0.24, 0.07)), Transform3D(Basis(Vector3.BACK, -PI / 2), Vector3(0.12, 0.52, 0)), STONE, 0.12, 0.02)
+			mb.add(MeshBuilder.prism(Vector3(0.22, 0.24, 0.07)), Transform3D(Basis(Vector3.BACK, -PI / 2), Vector3(0.12, 0.52, 0)), head, 0.12, 0.02)
 		"pickaxe":
 			mb.stick(Vector3(0, -0.05, 0), Vector3(0, 0.66, 0), 0.03, 0.026, WOOD)
 			mb.add(MeshBuilder.cyl(0.04, 0.04, 0.08, 6), Transform3D(Basis(), Vector3(0, 0.6, 0)), TWINE)
-			mb.add(MeshBuilder.cyl(0.05, 0.012, 0.3, 5), Transform3D(Basis(Vector3.BACK, -PI / 2.2), Vector3(0.15, 0.6, 0)), STONE, 0.12, 0.01)
-			mb.add(MeshBuilder.cyl(0.05, 0.012, 0.3, 5), Transform3D(Basis(Vector3.BACK, PI / 2.2), Vector3(-0.15, 0.6, 0)), STONE, 0.12, 0.01)
+			mb.add(MeshBuilder.cyl(0.05, 0.012, 0.3, 5), Transform3D(Basis(Vector3.BACK, -PI / 2.2), Vector3(0.15, 0.6, 0)), head, 0.12, 0.01)
+			mb.add(MeshBuilder.cyl(0.05, 0.012, 0.3, 5), Transform3D(Basis(Vector3.BACK, PI / 2.2), Vector3(-0.15, 0.6, 0)), head, 0.12, 0.01)
 		"sword":
 			mb.stick(Vector3(0, -0.05, 0), Vector3(0, 0.16, 0), 0.028, 0.028, WOOD_DARK)
 			mb.add(MeshBuilder.box(Vector3(0.26, 0.05, 0.06)), Transform3D(Basis(), Vector3(0, 0.18, 0)), WOOD)
-			mb.add(MeshBuilder.box(Vector3(0.09, 0.62, 0.025)), Transform3D(Basis(), Vector3(0, 0.5, 0)), STONE, 0.14, 0.008)
-			mb.add(MeshBuilder.prism(Vector3(0.09, 0.12, 0.025)), Transform3D(Basis(), Vector3(0, 0.87, 0)), STONE, 0.1)
+			mb.add(MeshBuilder.box(Vector3(0.09, 0.62, 0.025)), Transform3D(Basis(), Vector3(0, 0.5, 0)), head, 0.14, 0.008)
+			mb.add(MeshBuilder.prism(Vector3(0.09, 0.12, 0.025)), Transform3D(Basis(), Vector3(0, 0.87, 0)), head, 0.1)
 	return MeshBuilder.store(key, mb.commit())
+
+
+## Blade that bends backwards (bend < 0) from the guard up, w0 wide at the guard and w1 near the
+## tip, with a lighter edge towards +X.
+static func _curved_blade(mb: MeshBuilder, col: Color, length: float, w0: float, w1: float, bend: float) -> void:
+	const N := 9
+	var left: Array = []
+	var right: Array = []
+	for k in N + 1:
+		var t := float(k) / N
+		var w := lerpf(w0, w1, smoothstep(0.35, 0.8, t)) * (1.0 - smoothstep(0.8, 1.0, t))
+		var x := bend * t * t
+		var slope := atan(2.0 * bend * t / length)
+		var across := Vector3(cos(slope), -sin(slope), 0) * w * 0.5
+		var mid := Vector3(x, 0.2 + length * t, 0)
+		left.append(mid - across)
+		right.append(mid + across)
+	var back := Vector3(0, 0, 0.014)
+	for k in N:
+		var c := col.darkened(0.04 * (k % 2))
+		var edge := col.lightened(0.3)
+		for side in [1.0, -1.0]:
+			# flat side of the blade, thick at its back and sharp at the edge
+			var a: Vector3 = left[k] + back * side
+			var b: Vector3 = left[k + 1] + back * side
+			var ma: Vector3 = left[k].lerp(right[k], 0.7) + back * side * 0.7
+			var mb2: Vector3 = left[k + 1].lerp(right[k + 1], 0.7) + back * side * 0.7
+			for q in [[a, b, mb2, ma, c], [ma, mb2, right[k + 1], right[k], edge]]:
+				if side > 0.0:
+					mb.tri(q[0], q[1], q[2], q[4])
+					mb.tri(q[0], q[2], q[3], q[4])
+				else:
+					mb.tri(q[0], q[2], q[1], q[4])
+					mb.tri(q[0], q[3], q[2], q[4])
+		mb.tri(left[k] - back, left[k + 1] - back, left[k + 1] + back, c)
+		mb.tri(left[k] - back, left[k + 1] + back, left[k] + back, c)
 
 
 static func held_item(id: String) -> Node3D:
@@ -48,7 +116,7 @@ static func held_item(id: String) -> Node3D:
 	var d := Items.def(id)
 	if d.is_empty():
 		return root
-	match d.kind:
+	match d.kind: # rings are never shown
 		"tool", "weapon":
 			root.add_child(MeshBuilder.mesh_instance(tool_mesh(id)))
 		"resource", "food":
@@ -145,6 +213,48 @@ static func tree_mesh(variant: int, snowy: bool = false) -> ArrayMesh:
 	return MeshBuilder.store(key, mb.commit())
 
 
+const OAK_TRUNK := Color(0.4, 0.29, 0.2)
+const OAK_GREENS := [Color(0.33, 0.55, 0.16), Color(0.27, 0.5, 0.18), Color(0.42, 0.58, 0.17)]
+const BLOSSOM := [Color(0.97, 0.68, 0.8), Color(0.99, 0.82, 0.88)]
+const BIG_TREE_KINDS := 7 # variants 0..4 are oaks, 5 and 6 blossom trees
+
+
+## Broad tree of the flower meadows, about twice as tall as a pine: thick trunk with roots,
+## bare branches and a round crown made of many clumps of leaves.
+static func big_tree_mesh(variant: int) -> ArrayMesh:
+	var key := "big_tree_%d" % variant
+	if MeshBuilder.cached(key):
+		return MeshBuilder.cached(key)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4200 + variant
+	var mb := MeshBuilder.new(variant + 50)
+	var blossom := variant >= 5
+	var bark := OAK_TRUNK.darkened(0.25) if blossom else OAK_TRUNK
+	var leaf: Color = BLOSSOM[variant - 5] if blossom else OAK_GREENS[variant % OAK_GREENS.size()]
+	var height := rng.randf_range(10.5, 13.5) * (0.85 if blossom else 1.0)
+	var fork := Vector3(rng.randf_range(-0.4, 0.4), height * 0.45, rng.randf_range(-0.4, 0.4))
+	mb.stick(Vector3(0, -0.4, 0), fork * 0.5, 0.75, 0.52, bark, 10)
+	mb.stick(fork * 0.5, fork, 0.53, 0.42, bark, 10)
+	for k in 5: # roots
+		var d := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 5.0 + rng.randf() * 0.5)
+		mb.stick(Vector3(0, 0.75, 0) + d * 0.35, d * rng.randf_range(1.2, 1.6) + Vector3(0, -0.25, 0), 0.26, 0.1, bark, 6)
+	var clump := func(at: Vector3, r: float, light: float) -> void:
+		var col := leaf.lightened(light) if light > 0.0 else leaf.darkened(-light)
+		mb.add(MeshBuilder.sphere(r, 10, 7), Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, 0.78, 1.0)), at), col, 0.06, r * 0.22)
+	var limbs := rng.randi_range(5, 6)
+	for k in limbs:
+		var d := Vector3.FORWARD.rotated(Vector3.UP, (k + rng.randf_range(-0.2, 0.2)) * TAU / limbs)
+		var from := fork * rng.randf_range(0.8, 1.0)
+		var tip := fork + d * rng.randf_range(2.3, 3.2) + Vector3(0, height * rng.randf_range(0.1, 0.22), 0)
+		mb.stick(from, tip, 0.27, 0.13, bark, 6)
+		clump.call(tip + Vector3(0, 0.4, 0), rng.randf_range(1.6, 2.1), -0.08)
+		clump.call(tip * Vector3(0.6, 1, 0.6) + Vector3(0, height * 0.17, 0), rng.randf_range(1.6, 2.0), 0.04)
+	mb.stick(fork, Vector3(fork.x, height * 0.8, fork.z), 0.36, 0.15, bark, 7)
+	clump.call(Vector3(fork.x, height * 0.7, fork.z), 2.5, -0.02)
+	clump.call(Vector3(fork.x, height * 0.88, fork.z), 1.9, 0.1)
+	return MeshBuilder.store(key, mb.commit())
+
+
 const ROCK_GREYS := [Color(0.62, 0.63, 0.67), Color(0.55, 0.56, 0.6), Color(0.7, 0.7, 0.73), Color(0.5, 0.51, 0.55)]
 
 
@@ -179,7 +289,7 @@ const ORE_COLORS := {
 const CAVE_ROCK := Color(0.42, 0.38, 0.35)
 const CAVE_INSIDE := Color(0.2, 0.18, 0.17)
 static var _gem_mats := {}
-static var _cave_meshes := {}
+static var _ore_cache := {}
 
 
 ## Glowing crystal material (vertex colour + emission) so gems shine in dark caves.
@@ -201,6 +311,27 @@ static func gem_material(type: String) -> StandardMaterial3D:
 ## Returns a Node3D with one or two mesh instances.
 static func ore_node(type: String, variant: int) -> Node3D:
 	var root := Node3D.new()
+	var meshes := _ore_meshes(type, variant)
+	root.add_child(MeshBuilder.mesh_instance(meshes[0]))
+	if type in Items.GEMS:
+		var gems := MeshBuilder.mesh_instance(meshes[1], false)
+		gems.material_override = gem_material(type)
+		root.add_child(gems)
+		var glow := OmniLight3D.new()
+		glow.light_color = ORE_COLORS[type]
+		glow.light_energy = 0.7
+		glow.omni_range = 3.5
+		glow.position = Vector3(0, 0.9, 0)
+		root.add_child(glow)
+	return root
+
+
+## [rock, crystals or null], built once per type and variant: a cave has dozens of ores.
+static func _ore_meshes(type: String, variant: int) -> Array:
+	var key := "%s_%d" % [type, variant]
+	if _ore_cache.has(key):
+		return _ore_cache[key]
+	var crystals: ArrayMesh = null
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3000 + variant * 13 + type.hash() % 1000
 	var base := MeshBuilder.new(variant + 120)
@@ -208,7 +339,6 @@ static func ore_node(type: String, variant: int) -> Node3D:
 	base.add(MeshBuilder.sphere(0.7, 8, 5), Transform3D(Basis().scaled(Vector3(1.0, 0.75, 0.9)), Vector3(0, 0.3, 0)), rock, 0.06, 0.22)
 	var col: Color = ORE_COLORS[type]
 	if type in Items.GEMS:
-		root.add_child(MeshBuilder.mesh_instance(base.commit()))
 		var cb := MeshBuilder.new(variant + 130)
 		for k in rng.randi_range(4, 6):
 			var a := rng.randf() * TAU
@@ -220,15 +350,7 @@ static func ore_node(type: String, variant: int) -> Node3D:
 			var xf := MeshBuilder.between(start, start + dir * len)
 			cb.add(MeshBuilder.cyl(w, w, len * 0.8, 6), xf.translated_local(Vector3(0, -len * 0.1, 0)), col, 0.08)
 			cb.add(MeshBuilder.cyl(w, 0.0, len * 0.3, 6), xf.translated_local(Vector3(0, len * 0.45, 0)), col.lightened(0.25), 0.05)
-		var gems := MeshBuilder.mesh_instance(cb.commit(), false)
-		gems.material_override = gem_material(type)
-		root.add_child(gems)
-		var glow := OmniLight3D.new()
-		glow.light_color = col
-		glow.light_energy = 0.7
-		glow.omni_range = 3.5
-		glow.position = Vector3(0, 0.9, 0)
-		root.add_child(glow)
+		crystals = cb.commit()
 	else:
 		for k in rng.randi_range(6, 9):
 			var a := rng.randf() * TAU
@@ -238,116 +360,8 @@ static func ore_node(type: String, variant: int) -> Node3D:
 			base.add(MeshBuilder.sphere(sz, 5, 3), Transform3D(Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU), p), col, 0.12, sz * 0.4)
 			if type == "copper" and k % 3 == 0:
 				base.add(MeshBuilder.sphere(sz * 0.6, 5, 3), Transform3D(Basis(), p + Vector3(0, sz * 0.6, 0)), Color(0.3, 0.65, 0.55), 0.1)
-		root.add_child(MeshBuilder.mesh_instance(base.commit()))
-	return root
-
-
-static func _dome_point(theta: float, phi: float, r: float, h: float, s: int) -> Vector3:
-	# periodic bumps so the dome looks like rough rock (and the seam at theta = TAU matches)
-	var w := 1.0 + sin(theta * 3.0 + s) * 0.06 + sin(theta * 7.0 + phi * 3.0 + s * 2) * 0.04 + sin(phi * 5.0 + s) * 0.03
-	return Vector3(sin(theta) * cos(phi) * r * w, sin(phi) * h * (1.0 + sin(theta * 4.0 + s) * 0.05), cos(theta) * cos(phi) * r * w)
-
-
-## One dome shell. inward = faces point inside (the cave interior).
-static func _cave_shell(r: float, h: float, s: int, inward: bool, base_col: Color) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := 56
-	var rings := 16
-	var door := WorldGen.CAVE_DOOR
-	# ring -1 = a vertical skirt that reaches below the ground
-	for ring in range(-1, rings):
-		var p0 := ring * (PI / 2.0) / rings
-		var p1 := (ring + 1) * (PI / 2.0) / rings
-		for k in segs:
-			var t0 := k * TAU / segs
-			var t1 := (k + 1) * TAU / segs
-			var mid := wrapf((t0 + t1) * 0.5 - PI, -PI, PI)
-			var a := _dome_point(t0, maxf(p0, 0.0), r, h, s)
-			var b := _dome_point(t1, maxf(p0, 0.0), r, h, s)
-			var c := _dome_point(t1, p1, r, h, s)
-			var d := _dome_point(t0, p1, r, h, s)
-			if ring < 0:
-				a.y = -3.5
-				b.y = -3.5
-			# entrance: an opening facing -Z
-			if absf(mid) < door and minf(a.y, d.y) < WorldGen.CAVE_DOOR_HEIGHT * h / WorldGen.CAVE_HEIGHT:
-				continue
-			var ys := (a.y + c.y) * 0.5
-			var col := base_col.lerp(base_col.darkened(0.25), 0.5 + 0.5 * sin(t0 * 5.0 + p0 * 7.0 + s))
-			if not inward and ys > h * 0.75:
-				col = col.lerp(Color(0.3, 0.45, 0.2), smoothstep(h * 0.75, h * 0.95, ys) * 0.7) # mossy top
-			var tris := [a, b, c, a, c, d] if inward else [a, c, b, a, d, c]
-			for v in tris:
-				st.set_color(col)
-				st.add_vertex(v)
-	st.generate_normals()
-	var m := st.commit()
-	m.surface_set_material(0, MeshBuilder.material())
-	return m
-
-
-## A rock dome with an entrance (faces local -Z) and a dark inside.
-static func cave(seed_v: int) -> StaticBody3D:
-	var root := StaticBody3D.new()
-	root.set_meta("kind", "cave")
-	var s := seed_v % 997
-	var r := WorldGen.CAVE_RADIUS
-	var h := WorldGen.CAVE_HEIGHT
-	var key := s % 6
-	if not _cave_meshes.has(key):
-		var outer := _cave_shell(r, h, key, false, CAVE_ROCK)
-		var inner := _cave_shell(r - 0.45, h - 0.45, key, true, CAVE_INSIDE)
-		# boulders framing the entrance and hiding the seam with the ground
-		var mb := MeshBuilder.new(key + 500)
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 900 + key
-		for k in 16:
-			var t := k * TAU / 16.0 + rng.randf_range(-0.1, 0.1)
-			if absf(wrapf(t - PI, -PI, PI)) < WorldGen.CAVE_DOOR + 0.05:
-				continue
-			var rad := rng.randf_range(0.7, 1.3)
-			mb.add(MeshBuilder.sphere(rad, 7, 4), Transform3D(Basis().scaled(Vector3(1.2, 0.7, 1.0)), Vector3(sin(t) * (r + 0.2), rad * 0.2, cos(t) * (r + 0.2))), CAVE_ROCK.darkened(rng.randf_range(0.0, 0.2)), 0.06, rad * 0.3)
-		# rocks framing the entrance: up both sides and along its top edge
-		var top_phi := asin(clampf(WorldGen.CAVE_DOOR_HEIGHT / h, 0.0, 1.0))
-		for side in [-1, 1]:
-			var t: float = PI + side * (WorldGen.CAVE_DOOR + 0.04)
-			for k in 4:
-				var ph := top_phi * k / 3.0
-				var at := _dome_point(t, ph, r - 0.2, h - 0.2, key)
-				var rr := 0.75 - k * 0.07
-				mb.add(MeshBuilder.sphere(rr, 7, 4), Transform3D(Basis(Vector3.UP, t), at), CAVE_ROCK.darkened(0.05 * k), 0.06, rr * 0.3)
-		for k in 6:
-			var t: float = PI - WorldGen.CAVE_DOOR + (2.0 * WorldGen.CAVE_DOOR) * k / 5.0
-			var at := _dome_point(t, top_phi, r - 0.2, h - 0.2, key)
-			mb.add(MeshBuilder.sphere(0.6, 7, 4), Transform3D(Basis(Vector3.UP, t), at + Vector3(0, 0.25, 0)), CAVE_ROCK.darkened(0.08), 0.06, 0.2)
-		var rocks := mb.commit()
-		# collision shapes are built once per variant and shared by every cave
-		var shapes: Array = []
-		for m in [outer, inner]:
-			var shape: ConcavePolygonShape3D = m.create_trimesh_shape()
-			shape.backface_collision = true
-			shapes.append(shape)
-		shapes.append(rocks.create_trimesh_shape())
-		_cave_meshes[key] = [outer, inner, rocks, shapes]
-	var meshes: Array = _cave_meshes[key]
-	var outer_mi := MeshBuilder.mesh_instance(meshes[0])
-	root.add_child(outer_mi)
-	root.add_child(MeshBuilder.mesh_instance(meshes[1]))
-	root.add_child(MeshBuilder.mesh_instance(meshes[2]))
-	# walls: the outer shell stops you outside, the inner one inside, plus the door rocks
-	for shape in meshes[3]:
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		root.add_child(cs)
-	# a dim warm glow so the ores can be found
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.75, 0.5)
-	light.light_energy = 0.5
-	light.omni_range = r
-	light.position = Vector3(0, h * 0.6, 0)
-	root.add_child(light)
-	return root
+	_ore_cache[key] = [base.commit(), crystals]
+	return _ore_cache[key]
 
 
 static func small_rock_mesh(variant: int) -> ArrayMesh:
@@ -1142,6 +1156,24 @@ static func workbench() -> StaticBody3D:
 	return root
 
 
+## Iron anvil on a wooden block, with a hammer.
+static func anvil() -> StaticBody3D:
+	var root := StaticBody3D.new()
+	var iron := Color(0.3, 0.31, 0.35)
+	var mb := MeshBuilder.new(23)
+	mb.add(MeshBuilder.cyl(0.4, 0.36, 0.5, 9), Transform3D(Basis(), Vector3(0, 0.25, 0)), WOOD_DARK, 0.08, 0.02)
+	mb.add(MeshBuilder.cyl(0.385, 0.385, 0.05, 9), Transform3D(Basis(), Vector3(0, 0.4, 0)), iron)
+	mb.add(MeshBuilder.box(Vector3(0.56, 0.1, 0.36)), Transform3D(Basis(), Vector3(0, 0.55, 0)), iron, 0.05, 0.01)
+	mb.add(MeshBuilder.box(Vector3(0.28, 0.16, 0.2)), Transform3D(Basis(), Vector3(0, 0.67, 0)), iron.darkened(0.15), 0.05)
+	mb.add(MeshBuilder.box(Vector3(0.66, 0.16, 0.3)), Transform3D(Basis(), Vector3(0.05, 0.82, 0)), iron.lightened(0.08), 0.05, 0.01)
+	mb.add(MeshBuilder.cyl(0.12, 0.02, 0.4, 7), Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(-0.47, 0.83, 0)), iron.lightened(0.05), 0.05)
+	mb.stick(Vector3(-0.1, 0.93, 0.1), Vector3(0.3, 0.93, -0.06), 0.022, 0.022, WOOD)
+	mb.add(MeshBuilder.box(Vector3(0.09, 0.09, 0.19)), Transform3D(Basis(Vector3.UP, 0.38), Vector3(-0.1, 0.95, 0.1)), STONE_DARK)
+	root.add_child(MeshBuilder.mesh_instance(mb.commit()))
+	_add_box_col(root, Vector3(0.9, 0.95, 0.7), Vector3(-0.05, 0.47, 0))
+	return root
+
+
 static func flame_material() -> StandardMaterial3D:
 	if _flame_mat == null:
 		_flame_mat = StandardMaterial3D.new()
@@ -1204,6 +1236,8 @@ static func building(type: String, b: Dictionary = {}) -> StaticBody3D:
 			return house()
 		"workbench":
 			return workbench()
+		"anvil":
+			return anvil()
 		"campfire":
 			return campfire()
 		"castle":
@@ -1291,10 +1325,213 @@ static func chicken() -> Dictionary:
 	return {"root": root, "legs": legs, "head": head}
 
 
+## Brown bear: leaves you alone until you hit it.
+static func bear() -> Dictionary:
+	var root := Node3D.new()
+	var body := Node3D.new() # everything but the legs, tips up when it strikes
+	root.add_child(body)
+	var fur := Color(0.36, 0.22, 0.13)
+	var dark := Color(0.24, 0.14, 0.09)
+	var snout := Color(0.62, 0.45, 0.3)
+	var black := Color(0.05, 0.04, 0.04)
+	var mb := MeshBuilder.new(71)
+	mb.add(MeshBuilder.sphere(0.62, 10, 7), Transform3D(Basis().scaled(Vector3(0.95, 0.88, 1.45)), Vector3(0, 0.98, 0.1)), fur, 0.06, 0.05)
+	mb.add(MeshBuilder.sphere(0.5, 9, 6), Transform3D(Basis().scaled(Vector3(1.0, 0.95, 1.0)), Vector3(0, 1.2, -0.42)), fur.lightened(0.04), 0.06, 0.05)
+	mb.add(MeshBuilder.sphere(0.12, 6, 4), Transform3D(Basis(), Vector3(0, 1.15, 0.98)), dark)
+	body.add_child(MeshBuilder.mesh_instance(mb.commit()))
+	var head := Node3D.new()
+	head.position = Vector3(0, 1.32, -0.85)
+	var hb := MeshBuilder.new(72)
+	hb.add(MeshBuilder.sphere(0.34, 9, 6), Transform3D(Basis(), Vector3(0, 0, -0.1)), fur, 0.05, 0.03)
+	hb.add(MeshBuilder.sphere(0.18, 8, 5), Transform3D(Basis().scaled(Vector3(1.0, 0.8, 1.35)), Vector3(0, -0.09, -0.42)), snout, 0.04)
+	hb.add(MeshBuilder.sphere(0.065, 6, 4), Transform3D(Basis(), Vector3(0, -0.02, -0.65)), black, 0.0)
+	for sx in [-1, 1]:
+		hb.add(MeshBuilder.sphere(0.12, 7, 4), Transform3D(Basis().scaled(Vector3(1, 1, 0.6)), Vector3(sx * 0.24, 0.28, -0.02)), dark, 0.03)
+		hb.add(MeshBuilder.sphere(0.04, 6, 4), Transform3D(Basis(), Vector3(sx * 0.14, 0.07, -0.4)), black, 0.0)
+	head.add_child(MeshBuilder.mesh_instance(hb.commit()))
+	body.add_child(head)
+	var legs: Array = []
+	var lb := MeshBuilder.new(73)
+	lb.add(MeshBuilder.cyl(0.15, 0.2, 0.75, 7), Transform3D(Basis(), Vector3(0, -0.34, 0)), dark, 0.05)
+	lb.add(MeshBuilder.sphere(0.18, 7, 4), Transform3D(Basis().scaled(Vector3(1, 0.5, 1.3)), Vector3(0, -0.7, -0.05)), dark, 0.05)
+	for k in 3:
+		lb.add(MeshBuilder.cyl(0.025, 0.0, 0.1, 4), Transform3D(Basis(Vector3.RIGHT, -PI / 2), Vector3(-0.08 + k * 0.08, -0.72, -0.31)), CREAM, 0.0)
+	var leg_mesh := lb.commit()
+	for p in [Vector3(-0.34, 0.78, -0.5), Vector3(0.34, 0.78, -0.5), Vector3(-0.34, 0.78, 0.6), Vector3(0.34, 0.78, 0.6)]:
+		var leg := Node3D.new()
+		leg.position = p
+		leg.add_child(MeshBuilder.mesh_instance(leg_mesh))
+		root.add_child(leg)
+		legs.append(leg)
+	return {"root": root, "legs": legs, "head": head, "body": body}
+
+
+static var _golem_eye_mat: StandardMaterial3D
+
+
+## Guard of the caves: a heap of mossy boulders with glowing eyes and heavy fists.
+static func golem() -> Dictionary:
+	var root := Node3D.new()
+	var rock := Color(0.45, 0.44, 0.46)
+	var dark := Color(0.33, 0.32, 0.35)
+	var moss := Color(0.3, 0.42, 0.22)
+	var boulder := func(mb: MeshBuilder, r: float, squash: Vector3, at: Vector3, col: Color) -> void:
+		mb.add(MeshBuilder.sphere(r, 7, 5), Transform3D(Basis(Vector3.UP, at.x * 9.0 + at.y * 5.0).scaled(squash), at), col, 0.07, r * 0.22)
+	var mb := MeshBuilder.new(81)
+	boulder.call(mb, 0.62, Vector3(1.15, 0.9, 0.85), Vector3(0, 1.5, 0), rock)
+	boulder.call(mb, 0.42, Vector3(1.05, 0.8, 0.85), Vector3(0, 0.95, 0), dark)
+	for sx in [-1, 1]:
+		boulder.call(mb, 0.32, Vector3(1.1, 0.9, 1.0), Vector3(sx * 0.68, 1.78, 0), dark)
+		boulder.call(mb, 0.16, Vector3(1.3, 0.5, 1.2), Vector3(sx * 0.6, 2.05, 0.02), moss)
+	boulder.call(mb, 0.24, Vector3(1.3, 0.5, 1.0), Vector3(0.1, 2.0, 0.2), moss)
+	root.add_child(MeshBuilder.mesh_instance(mb.commit()))
+	var head := Node3D.new()
+	head.position = Vector3(0, 2.12, -0.18)
+	var hb := MeshBuilder.new(82)
+	boulder.call(hb, 0.29, Vector3(1.1, 0.9, 1.0), Vector3(0, 0.08, 0), rock.lightened(0.05))
+	hb.add(MeshBuilder.box(Vector3(0.5, 0.1, 0.18)), Transform3D(Basis(Vector3.RIGHT, 0.2), Vector3(0, 0.2, -0.22)), dark, 0.06)
+	head.add_child(MeshBuilder.mesh_instance(hb.commit()))
+	if _golem_eye_mat == null:
+		_golem_eye_mat = StandardMaterial3D.new()
+		_golem_eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_golem_eye_mat.albedo_color = Color(1.0, 0.78, 0.25)
+		_golem_eye_mat.emission_enabled = true
+		_golem_eye_mat.emission = Color(1.0, 0.7, 0.15)
+		_golem_eye_mat.emission_energy_multiplier = 2.5
+	var eb := MeshBuilder.new(83)
+	for sx in [-1, 1]:
+		eb.add(MeshBuilder.box(Vector3(0.1, 0.07, 0.05)), Transform3D(Basis(Vector3.FORWARD, sx * 0.2), Vector3(sx * 0.13, 0.09, -0.3)), Color.WHITE, 0.0)
+	var eyes := MeshBuilder.mesh_instance(eb.commit(), false)
+	eyes.material_override = _golem_eye_mat
+	head.add_child(eyes)
+	root.add_child(head)
+	var arms: Array = []
+	for sx in [-1, 1]:
+		var ab := MeshBuilder.new(84 + sx)
+		boulder.call(ab, 0.2, Vector3(1.0, 1.35, 1.0), Vector3(0, -0.3, 0), rock)
+		boulder.call(ab, 0.2, Vector3(1.0, 1.2, 1.0), Vector3(0, -0.7, -0.05), dark)
+		boulder.call(ab, 0.3, Vector3(1.0, 1.0, 1.0), Vector3(0, -1.08, -0.08), rock)
+		var arm := Node3D.new()
+		arm.position = Vector3(sx * 0.82, 1.75, 0)
+		arm.add_child(MeshBuilder.mesh_instance(ab.commit()))
+		root.add_child(arm)
+		arms.append(arm)
+	var legs: Array = []
+	for sx in [-1, 1]:
+		var lb := MeshBuilder.new(87 + sx)
+		boulder.call(lb, 0.25, Vector3(1.0, 1.2, 1.0), Vector3(0, -0.22, 0), rock)
+		boulder.call(lb, 0.28, Vector3(1.05, 0.7, 1.25), Vector3(0, -0.6, -0.06), dark)
+		var leg := Node3D.new()
+		leg.position = Vector3(sx * 0.32, 0.78, 0)
+		leg.add_child(MeshBuilder.mesh_instance(lb.commit()))
+		root.add_child(leg)
+		legs.append(leg)
+	return {"root": root, "legs": legs, "head": head, "arms": arms}
+
+
 static var _eye_mat: StandardMaterial3D
 
 
 ## Night enemy: a small dark, thorny bush with glowing eyes on two twig legs.
+const VINE_JOINTS := 11
+const VINE_PIECE := 0.6 # metres per joint
+
+
+static var _plant_meshes := {}
+
+
+## Whip plant: a thorny bulb with a toothed mouth and two long vines made of joints, which
+## pose_vines() bends. Returns {root, legs, head, vines: [[joint, ...], ...]}.
+static func plant() -> Dictionary:
+	if _plant_meshes.is_empty():
+		_make_plant_meshes()
+	var root := Node3D.new()
+	root.add_child(MeshBuilder.mesh_instance(_plant_meshes.body))
+	# head: two halves of a trap with teeth
+	var head := Node3D.new()
+	head.position = Vector3(0, 1.68, 0)
+	root.add_child(head)
+	for up in [1.0, -1.0]:
+		var jaw := Node3D.new()
+		jaw.name = "Upper" if up > 0.0 else "Lower"
+		jaw.add_child(MeshBuilder.mesh_instance(_plant_meshes[String(jaw.name)]))
+		head.add_child(jaw)
+	# vines
+	var vines: Array = []
+	for side in [-1.0, 1.0]:
+		var joints: Array = []
+		var parent: Node3D = root
+		for k in VINE_JOINTS:
+			var joint := Node3D.new()
+			joint.position = Vector3(side * 0.36, 0.75, -0.1) if k == 0 else Vector3(0, 0, -VINE_PIECE)
+			if k == 0:
+				joint.rotation_order = EULER_ORDER_YXZ
+			joint.add_child(MeshBuilder.mesh_instance(_plant_meshes["vine%d,%d" % [k, side]]))
+			parent.add_child(joint)
+			joints.append(joint)
+			parent = joint
+		vines.append(joints)
+	pose_vines(vines, 0.0, 0.0, 0.0)
+	return {"root": root, "legs": [], "head": head, "vines": vines}
+
+
+static func _make_plant_meshes() -> void:
+	var green := Color(0.2, 0.4, 0.14)
+	var dark := Color(0.13, 0.27, 0.12)
+	var red := Color(0.72, 0.12, 0.2)
+	var mb := MeshBuilder.new(701)
+	# leaves on the ground, bulb and neck
+	for k in 7:
+		var d := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 7.0)
+		var b := Basis(Vector3.UP, k * TAU / 7.0) * Basis(Vector3.RIGHT, 0.35)
+		mb.add(MeshBuilder.sphere(0.5, 6, 4), Transform3D(b.scaled_local(Vector3(0.45, 0.1, 1.0)), d * 0.62 + Vector3(0, 0.16, 0)), green if k % 2 == 0 else dark, 0.12)
+	mb.add(MeshBuilder.sphere(0.46, 9, 6), Transform3D(Basis().scaled(Vector3(1, 0.95, 1)), Vector3(0, 0.38, 0)), Color(0.42, 0.2, 0.36), 0.1, 0.06)
+	mb.stick(Vector3(0, 0.6, 0), Vector3(0, 1.15, 0.16), 0.17, 0.12, green, 7)
+	mb.stick(Vector3(0, 1.1, 0.16), Vector3(0, 1.6, 0.02), 0.13, 0.11, green, 7)
+	for k in 10:
+		var d := Vector3.FORWARD.rotated(Vector3.UP, k * 2.4)
+		var at := Vector3(0, 0.3 + k * 0.05, 0) + d * 0.4
+		mb.stick(at, at + d * 0.16 + Vector3(0, 0.05, 0), 0.035, 0.0, Color(0.85, 0.8, 0.6), 4)
+	_plant_meshes.body = mb.commit()
+	for up in [1.0, -1.0]:
+		var jb := MeshBuilder.new(702)
+		jb.add(MeshBuilder.sphere(0.42, 10, 6), Transform3D(Basis().scaled(Vector3(1.0, 0.42, 1.15)), Vector3(0, up * 0.13, -0.3)), green.lightened(0.06), 0.1, 0.03)
+		jb.add(MeshBuilder.sphere(0.36, 10, 6), Transform3D(Basis().scaled(Vector3(1.0, 0.3, 1.15)), Vector3(0, up * 0.05, -0.33)), red, 0.08)
+		for k in 9:
+			var a := lerpf(-1.9, 1.9, k / 8.0)
+			var at := Vector3(sin(a) * 0.4, up * 0.06, -0.3 - cos(a) * 0.45)
+			jb.stick(at, at + Vector3(sin(a) * 0.05, -up * 0.2, -cos(a) * 0.05), 0.035, 0.0, Color(0.96, 0.93, 0.8), 4)
+		_plant_meshes["Upper" if up > 0.0 else "Lower"] = jb.commit()
+	for side in [-1.0, 1.0]:
+		for k in VINE_JOINTS:
+			var t0 := float(k) / VINE_JOINTS
+			var t1 := float(k + 1) / VINE_JOINTS
+			var vb := MeshBuilder.new(710 + k)
+			vb.stick(Vector3.ZERO, Vector3(0, 0, -VINE_PIECE * 1.04), lerpf(0.1, 0.03, t0), lerpf(0.1, 0.03, t1), dark if k % 2 == 0 else green, 6)
+			if k > 1:
+				var th := Vector3(0.0, 0.0, -VINE_PIECE * 0.5)
+				var out: Vector3 = Vector3.UP if k % 2 == 0 else Vector3.RIGHT * side
+				vb.stick(th, th + out * 0.15, 0.028, 0.0, Color(0.85, 0.8, 0.6), 4)
+			_plant_meshes["vine%d,%d" % [k, side]] = vb.commit()
+
+
+## raised: 0 curled up beside the plant .. 1 swung up and back. lash: 0 .. 1 cracked forwards,
+## the end of a vine follows later than its beginning, like a whip.
+static func pose_vines(vines: Array, raised: float, lash: float, t: float) -> void:
+	for v in vines.size():
+		var side := -1.0 if v == 0 else 1.0
+		for k in vines[v].size():
+			var f := float(k) / (VINE_JOINTS - 1)
+			var hit := clampf(lash * 1.7 - f * 0.7, 0.0, 1.0)
+			var sway := sin(t * 1.6 + k * 0.6 + v * 2.0) * 0.06
+			var curled := 0.95 if k == 0 else (-0.12 if k < 4 else 0.62)
+			var back := 1.75 if k == 0 else 0.13
+			var ahead := 0.02 if k == 0 else (-0.05 if k < 5 else 0.03)
+			vines[v][k].rotation.x = lerpf(lerpf(curled, back, raised), ahead, hit) + sway * (1.0 - hit)
+			if k == 0:
+				vines[v][k].rotation.y = -side * lerpf(lerpf(0.9, 0.25, raised), -0.05, hit)
+
+
 static func shadow_bush() -> Dictionary:
 	var root := Node3D.new()
 	var body := Node3D.new()

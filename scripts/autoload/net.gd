@@ -32,6 +32,9 @@ signal time_changed(t: float, day: int)
 signal respawned(pos: Vector3)
 
 const PORT := 24565
+## Count this up whenever server and client have to match (new caves, animals, recipes ...).
+## The server sends it as the message of a successful login; servers before v3 sent "".
+const VERSION := "v5"
 const SESSION_PATH := "user://session.cfg"
 const ServerLogic := preload("res://scripts/server/server.gd")
 
@@ -345,6 +348,11 @@ func s_auth(ok: bool, msg: String, user: String, token: String, kingdoms: Array)
 		my_kingdoms = kingdoms
 		if token != "" and remember_login:
 			save_session(token)
+		if msg != VERSION:
+			# would look fine but ores, caves and animals wouldn't match
+			close.call_deferred()
+			auth_result.emit(false, "ERR_VERSION")
+			return
 	auth_result.emit(ok, msg)
 
 

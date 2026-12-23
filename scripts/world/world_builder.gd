@@ -2,8 +2,12 @@ class_name WorldBuilder
 extends RefCounted
 ## Turns WorldGen data into visible, collidable scenery (client side only).
 
+const CaveModel := preload("res://scripts/models/cave_model.gd")
 const GRASS_A := Color(0.36, 0.62, 0.2)
 const GRASS_B := Color(0.22, 0.47, 0.15)
+const MEADOW_GRASS := Color(0.45, 0.68, 0.22)
+## Flowers grow in patches of these colours.
+const FLOWERS := [Color(0.98, 0.83, 0.2), Color(0.93, 0.25, 0.25), Color(0.62, 0.4, 0.9), Color(1.0, 0.98, 0.94), Color(0.98, 0.55, 0.75), Color(0.35, 0.5, 0.95)]
 const DIRT := Color(0.6, 0.42, 0.27)
 const DIRT_DARK := Color(0.36, 0.22, 0.16)
 const CLIFF := Color(0.45, 0.29, 0.23)
@@ -142,12 +146,18 @@ static func build_chunk_terrain(gen: WorldGen, ch: ChunkHeights) -> StaticBody3D
 			var k := j * row + i
 			verts[k] = v
 			normals[k] = nrm
-			colors[k] = _ground_color(gen, v, nrm, nz[0], nz[1])
+			colors[k] = _flower_tint(gen, v, _ground_color(gen, v, nrm, nz[0], nz[1]), nz[1])
 	var idx := PackedInt32Array()
 	idx.resize(n * n * 6)
 	var wi := 0
+	var cave := gen.chunk_cave(Vector2i(floori(float(ch.i0) / n), floori(float(ch.j0) / n)))
 	for j in n:
 		for i in n:
+			if not cave.is_empty():
+				# hole for the entrance: the metre between the cut and the mountain above
+				var p := WorldGen.cave_local(cave, (ch.i0 + i + 0.5) * WorldGen.CELL, (ch.j0 + j + 0.5) * WorldGen.CELL)
+				if p.y > 0.0 and p.y < 1.0 and absf(p.x) < 2.0:
+					continue
 			var a := j * row + i
 			var b := a + 1
 			var c := a + row
@@ -160,6 +170,7 @@ static func build_chunk_terrain(gen: WorldGen, ch: ChunkHeights) -> StaticBody3D
 			idx[wi + 4] = d
 			idx[wi + 5] = c
 			wi += 6
+	idx.resize(wi)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -234,6 +245,7 @@ static func _ground_color(gen: WorldGen, v: Vector3, nrm: Vector3, pn: FastNoise
 	var steep := 1.0 - nrm.y
 	var sh := sn.get_noise_2d(v.x, v.z)
 	var col := GRASS_A.lerp(GRASS_B, clampf(sh * 0.9 + 0.5, 0.0, 1.0))
+	col = col.lerp(MEADOW_GRASS, gen.meadow_region(v.x, v.z) * 0.55)
 	# winding dirt paths with dark muddy borders, and a dirt clearing around spawn
 	var p := absf(pn.get_noise_2d(v.x, v.z))
 	var clearing := Vector2(v.x, v.z).length() + sh * 4.0
@@ -247,11 +259,29 @@ static func _ground_color(gen: WorldGen, v: Vector3, nrm: Vector3, pn: FastNoise
 	# snow (snowy biome or high up), slightly blue in the hollows
 	var snow := gen.snow_at(v.x, v.z, v.y) * (1.0 - smoothstep(0.55, 0.8, steep))
 	col = col.lerp(SNOW.lerp(SNOW_SHADE, clampf(-sh, 0.0, 1.0)), snow)
-	# rocky, dusty floor inside caves (also keeps grass out of them)
-	var cave := gen.cave_at(v.x, v.z, 0.6)
+	# rocky, dusty way to the entrance of a cave
+	var cave := gen.cave_at(v.x, v.z, 2.0)
 	if not cave.is_empty():
-		col = Color(0.33, 0.29, 0.26).lerp(Color(0.25, 0.22, 0.2), clampf(sh + 0.5, 0.0, 1.0))
+		var q := WorldGen.cave_local(cave, v.x, v.z)
+		if q.y < 1.5:
+			var way := (1.0 - smoothstep(1.4, 4.0, absf(q.x))) * smoothstep(-cave.cut - 3.0, -cave.cut + 2.0, q.y)
+			col = col.lerp(Color(0.36, 0.31, 0.27).lerp(Color(0.28, 0.24, 0.21), clampf(sh + 0.5, 0.0, 1.0)), way)
 	return col
+
+
+## The colour of most flowers around a spot.
+static func _flower_color(noise: FastNoiseLite, x: float, z: float) -> Color:
+	var f := (noise.get_noise_2d(x * 0.45 + 300.0, z * 0.45) * 0.9 + 0.5) * FLOWERS.size()
+	return FLOWERS[clampi(floori(f), 0, FLOWERS.size() - 1)]
+
+
+## Fields of flowers also show from far away, where the flowers themselves aren't drawn.
+static func _flower_tint(gen: WorldGen, v: Vector3, col: Color, noise: FastNoiseLite) -> Color:
+	var field := gen.meadow_region(v.x, v.z)
+	if field < 0.05 or col.g < col.r + 0.12 or col.g < col.b + 0.12:
+		return col
+	field *= 1.0 - gen.grove_at(v.x, v.z)
+	return col.lerp(_flower_color(noise, v.x, v.z), field * (0.07 + 0.1 * MeshBuilder.hash3(Vector3(v.x, 0, v.z), 3)))
 
 
 static func make_resource_node(n: Dictionary) -> StaticBody3D:
@@ -287,7 +317,14 @@ static func make_resource_node(n: Dictionary) -> StaticBody3D:
 		cs.position.y = 0.3
 		body.add_child(cs)
 		return body
-	if n.type == "tree":
+	if n.type == "big_tree":
+		holder.add_child(MeshBuilder.mesh_instance(Models.big_tree_mesh(int(n.seed) % Models.BIG_TREE_KINDS)))
+		var sh := CylinderShape3D.new()
+		sh.radius = 0.62 * n.scale
+		sh.height = 4.6 * n.scale
+		cs.shape = sh
+		cs.position.y = sh.height / 2
+	elif n.type == "tree":
 		holder.add_child(MeshBuilder.mesh_instance(Models.tree_mesh(int(n.seed) % 6, n.get("snowy", false))))
 		var sh := CylinderShape3D.new()
 		sh.radius = 0.3 * n.scale
@@ -319,17 +356,6 @@ static func build_scenery(gen: WorldGen, parent: Node3D) -> Array:
 	return clouds
 
 
-## The cave of a chunk (if any) as a rock dome with its entrance.
-static func build_chunk_cave(gen: WorldGen, c: Vector2i, parent: Node3D) -> void:
-	var cave := gen.chunk_cave(c)
-	if cave.is_empty():
-		return
-	var body := Models.cave(int(cave.seed))
-	body.position = cave.pos
-	body.rotation.y = cave.rot
-	parent.add_child(body)
-
-
 static var _grass_mat: StandardMaterial3D
 static var _tuft: ArrayMesh
 
@@ -359,6 +385,96 @@ static func _tuft_mesh() -> ArrayMesh:
 		_grass_mat.roughness = 1.0
 	m.surface_set_material(0, _grass_mat)
 	return m
+
+
+static var _petals: ArrayMesh
+static var _stem: ArrayMesh
+
+
+## A flower head (white, tinted per instance) and its stem with two leaves.
+static func _flower_meshes() -> void:
+	var head := SurfaceTool.new()
+	head.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3(0, 0.46, 0)
+	for k in 6:
+		var a := k * TAU / 6.0
+		var dir := Vector3(cos(a), 0, sin(a))
+		var side := dir.cross(Vector3.UP) * 0.055
+		var tip := top + dir * 0.12 + Vector3(0, 0.085, 0)
+		for v in [[top, 0.7], [tip - side, 1.0], [tip + side, 1.0]]:
+			head.set_normal(Vector3.UP)
+			head.set_color(Color(v[1], v[1], v[1]))
+			head.add_vertex(v[0])
+	_petals = head.commit()
+	_petals.surface_set_material(0, _grass_mat)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for pts in [[Vector3(-0.012, 0, 0), Vector3(0.012, 0, 0), top], [Vector3(0, 0, -0.012), Vector3(0, 0, 0.012), top],
+			[Vector3(0, 0.05, 0), Vector3(0.05, 0.16, 0.05), Vector3(0.13, 0.2, 0)], [Vector3(0, 0.09, 0), Vector3(-0.05, 0.2, -0.05), Vector3(-0.13, 0.23, 0)]]:
+		for p in pts:
+			st.set_normal(Vector3.UP)
+			st.set_color(Color(0.25, 0.5, 0.16))
+			st.add_vertex(p)
+	_stem = st.commit()
+	_stem.surface_set_material(0, _grass_mat)
+
+
+## The flowers of one chunk (parent: its grass): many in the fields of the meadows, a few between their trees.
+static func add_flowers(gen: WorldGen, c: Vector2i, ch: ChunkHeights, parent: Node3D) -> void:
+	var size := WorldGen.CHUNK_SIZE
+	var here := 0.0
+	for p in [Vector2(0.5, 0.5), Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		here = maxf(here, gen.meadow_region((c.x + p.x) * size, (c.y + p.y) * size))
+	if here < 0.05:
+		return
+	if _petals == null:
+		_flower_meshes()
+	var nz: Array = _colour_noises(gen)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = (gen.seed_value * 17 + c.x * 6151) ^ (c.y * 98317)
+	var xfs: Array = []
+	var cols: Array = []
+	for k in 2400:
+		var x := rng.randf() * size
+		var z := rng.randf() * size
+		var chance := rng.randf()
+		var own := rng.randf()
+		var other: Color = FLOWERS[rng.randi() % FLOWERS.size()]
+		var s := rng.randf_range(0.8, 1.5)
+		var rot := rng.randf() * TAU
+		var lean := rng.randf_range(0.0, 0.35)
+		var wx := c.x * size + x
+		var wz := c.y * size + z
+		if chance > gen.meadow_region(wx, wz) * lerpf(1.0, 0.12, gen.grove_at(wx, wz)):
+			continue
+		var y := ch.ground(wx, wz)
+		var gi := clampi(int(round(wx / WorldGen.CELL)) - ch.i0, 0, WorldGen.CHUNK)
+		var gj := clampi(int(round(wz / WorldGen.CELL)) - ch.j0, 0, WorldGen.CHUNK)
+		var col := _ground_color(gen, Vector3(wx, y, wz), ch.normal(gi, gj), nz[0], nz[1])
+		if col.g < col.r + 0.12 or col.g < col.b + 0.12:
+			continue
+		xfs.append(Transform3D((Basis(Vector3.UP, rot) * Basis(Vector3.RIGHT, lean)).scaled(Vector3.ONE * s), Vector3(x, y - 0.02, z)))
+		cols.append(other if own < 0.15 else _flower_color(nz[1], wx, wz))
+	if xfs.is_empty():
+		return
+	for mesh in [_petals, _stem]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = mesh == _petals
+		mm.mesh = mesh
+		mm.instance_count = xfs.size()
+		for k in xfs.size():
+			mm.set_instance_transform(k, xfs[k])
+			if mesh == _petals:
+				mm.set_instance_color(k, cols[k])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Flowers" if mesh == _petals else "Stems"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 75.0 if mesh == _petals else 40.0
+		mmi.visibility_range_end_margin = 10.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		parent.add_child(mmi)
 
 
 ## Grass tufts on the grassy parts of one chunk (null if there is no grass).

@@ -1,7 +1,10 @@
 extends Control
 ## In-game HUD: kingdom PIN, crosshair, 5-slot hotbar, food bar, hints and toast messages.
 
+const Minimap := preload("res://scripts/ui/minimap.gd")
+
 var game
+var map: Minimap
 var _pin: Label
 var _slots: Array[ItemSlot] = []
 var _hint: Label
@@ -111,6 +114,15 @@ func _ready() -> void:
 	_clock = UIStyle.hud_label("", 26)
 	clock_box.add_child(_clock)
 	add_child(clock_box)
+	# map below the clock
+	map = Minimap.new()
+	map.game = game
+	map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	map.offset_left = -20 - Minimap.SIZE
+	map.offset_right = -20
+	map.offset_top = 72
+	map.offset_bottom = 72 + Minimap.SIZE
+	add_child(map)
 	# red flash when hurt
 	_flash = ColorRect.new()
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

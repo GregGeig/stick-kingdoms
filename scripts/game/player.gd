@@ -6,7 +6,6 @@ const WALK := 4.5
 const SPRINT := 7.5
 const JUMP := 5.2
 const GRAVITY := 16.0
-const ATTACK_COOLDOWN := 0.42
 
 var game
 var model: Stickman
@@ -152,7 +151,7 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, dir.z * spd, 40.0 * delta)
 	move_and_slide()
 	# fell through the ground (e.g. into a chunk that wasn't built yet): put back on top
-	var floor_y: float = game.gen.ground_y(global_position.x, global_position.z)
+	var floor_y: float = game.gen.floor_at(global_position)
 	if global_position.y < floor_y - 6.0:
 		global_position.y = floor_y + 1.0
 		velocity = Vector3.ZERO
@@ -190,7 +189,7 @@ func _primary() -> void:
 			Audio.play("click")
 			game.hud.toast("TOAST_CANT_PLACE")
 		return
-	_attack_cd = ATTACK_COOLDOWN
+	_attack_cd = Items.attack_pause(held)
 	model.rotation.y = yaw
 	model.play_attack()
 	var hit := aim()
@@ -198,10 +197,17 @@ func _primary() -> void:
 	var id := -1
 	if not hit.is_empty():
 		var col: Object = hit.collider
-		if col.has_meta("kind") and global_position.distance_to(hit.position) <= Items.REACH + 0.5:
+		var reach: float = Items.shape(held).get("reach", 0.0) if col.get_meta("kind", "") == "animal" else 0.0
+		if col.has_meta("kind") and global_position.distance_to(hit.position) <= Items.REACH + 0.5 + reach:
 			kind = col.get_meta("kind")
 			id = col.get_meta("id", -1)
-	if kind == "tree":
+	if kind == "" or kind == "cave":
+		# in narrow tunnels the camera is close to the wall and the crosshair hits that
+		var ore: Dictionary = game.ore_ahead(global_position, yaw)
+		if not ore.is_empty():
+			kind = ore.type
+			id = ore.id
+	if kind in ["tree", "big_tree"]:
 		Audio.play("chop")
 	elif Items.is_pickup(kind):
 		Audio.play("pickup")
@@ -250,6 +256,8 @@ func _interact() -> void:
 				Net.c_chest_open.rpc_id(1, int(use.building.id))
 			"chair":
 				game.sit_down(use.building)
+			"anvil":
+				game.open_anvil()
 		return
 	if not cooking and game.station_in_reach():
 		game.open_station()
@@ -319,7 +327,7 @@ func _update_ghost() -> void:
 				break
 	_ghost.global_position = p
 	_ghost.rotation.y = rot
-	var ok: bool = game.placement_ok(_ghost_type, p, rot) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
+	var ok: bool = is_nan(game.gen.cave_floor(global_position)) and game.placement_ok(_ghost_type, p, rot) and global_position.distance_to(p) > Items.def(_ghost_type).radius * 0.6
 	if ok != _ghost_ok or _ghost.get_meta("init", false) == false:
 		_ghost_ok = ok
 		_ghost.set_meta("init", true)

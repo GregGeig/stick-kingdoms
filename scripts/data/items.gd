@@ -5,13 +5,19 @@ extends RefCounted
 const HOTBAR_SIZE := 5
 const BACKPACK_SIZE := 16
 const TOTAL_SLOTS := HOTBAR_SIZE + BACKPACK_SIZE
+## Slots for things a player wears, after the normal ones: the kind of item each one takes.
+## Armor can become more entries at the end (old saves get the missing slots on login).
+const EQUIP_SLOTS := ["accessory"]
+const ACCESSORY_SLOT := TOTAL_SLOTS
+const ALL_SLOTS := TOTAL_SLOTS + 1 # + the number of EQUIP_SLOTS
 
 ## How close you must stand to a tool station to open it with E. Tools can only be
 ## crafted from its menu; the server allows a little more distance for lag.
 const STATION_USE_RANGE := 3.2
 const REACH := 4.0
 
-# kind: resource | tool | weapon | food | placeable
+# kind: resource | tool | weapon | accessory | food | placeable
+# An id can have a sword's shape behind an @ ("iron_sword@katana"), see SWORD_SHAPES.
 const DEFS := {
 	"wood": {"kind": "resource", "stack": 64, "icon": Color(0.55, 0.36, 0.2)},
 	"stone": {"kind": "resource", "stack": 64, "icon": Color(0.55, 0.55, 0.58)},
@@ -25,6 +31,27 @@ const DEFS := {
 	"axe": {"kind": "tool", "stack": 1, "durability": 20, "harvests": "tree"},
 	"pickaxe": {"kind": "tool", "stack": 1, "durability": 20, "harvests": "stone"},
 	"sword": {"kind": "weapon", "stack": 1, "durability": 50},
+	# made from ores. base: works like this stone tool. power: how much harder it hits than stone.
+	"copper_pickaxe": {"kind": "tool", "stack": 1, "durability": 40, "harvests": "stone", "base": "pickaxe", "mat": "copper", "power": 1.34},
+	"copper_axe": {"kind": "tool", "stack": 1, "durability": 40, "harvests": "tree", "base": "axe", "mat": "copper", "power": 1.34},
+	"copper_sword": {"kind": "weapon", "stack": 1, "durability": 90, "base": "sword", "mat": "copper", "power": 1.34},
+	"iron_pickaxe": {"kind": "tool", "stack": 1, "durability": 80, "harvests": "stone", "base": "pickaxe", "mat": "iron", "power": 1.6},
+	"iron_axe": {"kind": "tool", "stack": 1, "durability": 80, "harvests": "tree", "base": "axe", "mat": "iron", "power": 1.6},
+	"iron_sword": {"kind": "weapon", "stack": 1, "durability": 160, "base": "sword", "mat": "iron", "power": 1.6},
+	"gold_pickaxe": {"kind": "tool", "stack": 1, "durability": 30, "harvests": "stone", "base": "pickaxe", "mat": "gold", "power": 2.2},
+	"gold_axe": {"kind": "tool", "stack": 1, "durability": 30, "harvests": "tree", "base": "axe", "mat": "gold", "power": 2.2},
+	"gold_sword": {"kind": "weapon", "stack": 1, "durability": 70, "base": "sword", "mat": "gold", "power": 2.2},
+	"emerald_pickaxe": {"kind": "tool", "stack": 1, "durability": 300, "harvests": "stone", "base": "pickaxe", "mat": "emerald", "power": 1.8},
+	"emerald_axe": {"kind": "tool", "stack": 1, "durability": 300, "harvests": "tree", "base": "axe", "mat": "emerald", "power": 1.8},
+	"emerald_sword": {"kind": "weapon", "stack": 1, "durability": 500, "base": "sword", "mat": "emerald", "power": 1.8},
+	"diamond_pickaxe": {"kind": "tool", "stack": 1, "durability": 160, "harvests": "stone", "base": "pickaxe", "mat": "diamond", "power": 2.5},
+	"diamond_axe": {"kind": "tool", "stack": 1, "durability": 160, "harvests": "tree", "base": "axe", "mat": "diamond", "power": 2.5},
+	"diamond_sword": {"kind": "weapon", "stack": 1, "durability": 320, "base": "sword", "mat": "diamond", "power": 2.5},
+	# rings only work in the accessory slot. heal: health comes back this much faster,
+	# guard: damage taken, strength: damage dealt
+	"ring_healing": {"kind": "accessory", "stack": 1, "heal": 3.0},
+	"ring_protection": {"kind": "accessory", "stack": 1, "guard": 0.7},
+	"ring_strength": {"kind": "accessory", "stack": 1, "strength": 1.5},
 	"raw_beef": {"kind": "food", "stack": 16, "food": 5, "cooks_to": "cooked_beef"},
 	"cooked_beef": {"kind": "food", "stack": 16, "food": 40},
 	"raw_chicken": {"kind": "food", "stack": 16, "food": 4, "cooks_to": "cooked_chicken"},
@@ -37,6 +64,7 @@ const DEFS := {
 	"castle": {"kind": "placeable", "stack": 1, "radius": 9.6, "foot": Vector2(8.7, 8.7), "raised": true, "slope": 4.0, "clears": true,
 		"build_cost": {"stone": 300, "wood": 150, "iron": 20, "gold": 3, "diamond": 5}},
 	"workbench": {"kind": "placeable", "stack": 4, "radius": 1.6, "foot": Vector2(0.95, 0.5)},
+	"anvil": {"kind": "placeable", "stack": 4, "radius": 1.0, "foot": Vector2(0.6, 0.45)},
 	"campfire": {"kind": "placeable", "stack": 4, "radius": 1.1, "foot": Vector2(0.9, 0.9)},
 	# indoor: may also stand on the floors of a house or a finished castle
 	"chest": {"kind": "placeable", "stack": 4, "radius": 0.6, "foot": Vector2(0.45, 0.3), "indoor": true},
@@ -48,20 +76,117 @@ const RECIPES := [
 	{"id": "castle", "cost": {}, "station": false},
 	{"id": "workbench", "cost": {"stone": 6, "wood": 1}, "station": false},
 	{"id": "campfire", "cost": {"wood": 3}, "station": false},
+	{"id": "anvil", "cost": {"iron": 5, "stone": 4}, "station": false},
 	# needs: only craftable once the kingdom has a finished building of this type
 	{"id": "chest", "cost": {"wood": 10, "iron": 3}, "station": false, "needs": "castle"},
 	{"id": "sword", "cost": {"stone": 2, "wood": 1}, "station": true},
 	{"id": "pickaxe", "cost": {"stone": 1, "wood": 2}, "station": true},
 	{"id": "axe", "cost": {"wood": 2, "stone": 1}, "station": true},
+	{"id": "copper_pickaxe", "cost": {"wood": 2, "copper": 3}, "station": true},
+	{"id": "copper_axe", "cost": {"wood": 2, "copper": 3}, "station": true},
+	{"id": "copper_sword", "cost": {"wood": 1, "copper": 3}, "station": true},
+	{"id": "iron_pickaxe", "cost": {"wood": 2, "iron": 3}, "station": true},
+	{"id": "iron_axe", "cost": {"wood": 2, "iron": 3}, "station": true},
+	{"id": "iron_sword", "cost": {"wood": 1, "iron": 3}, "station": true},
+	{"id": "gold_pickaxe", "cost": {"wood": 2, "gold": 3}, "station": true},
+	{"id": "gold_axe", "cost": {"wood": 2, "gold": 3}, "station": true},
+	{"id": "gold_sword", "cost": {"wood": 1, "gold": 3}, "station": true},
+	{"id": "emerald_pickaxe", "cost": {"wood": 2, "emerald": 2}, "station": true},
+	{"id": "emerald_axe", "cost": {"wood": 2, "emerald": 2}, "station": true},
+	{"id": "emerald_sword", "cost": {"wood": 1, "emerald": 2}, "station": true},
+	{"id": "diamond_pickaxe", "cost": {"wood": 2, "diamond": 2}, "station": true},
+	{"id": "diamond_axe", "cost": {"wood": 2, "diamond": 2}, "station": true},
+	{"id": "diamond_sword", "cost": {"wood": 1, "diamond": 2}, "station": true},
+	{"id": "ring_healing", "cost": {"ruby": 1, "gold": 3}, "station": true},
+	{"id": "ring_protection", "cost": {"ruby": 1, "gold": 3}, "station": true},
+	{"id": "ring_strength", "cost": {"ruby": 1, "gold": 3}, "station": true},
 ]
 
+const DEATHS_SHOWN := 5 # the map remembers this many places where you were defeated
 const ANIMALS := {
 	"cow": {"hp": 5, "drop": "raw_beef", "speed": 1.4},
 	"chicken": {"hp": 3, "drop": "raw_chicken", "speed": 1.8},
 	# night enemy: a small dark bush that hops after players
 	"shadow": {"hp": 6, "drop": "wood", "speed": 3.0, "damage": 9, "hostile": true},
+	# leaves you alone until you hit it, then it hits back
+	"bear": {"hp": 10, "drop": "raw_beef", "speed": 1.5, "chase": 4.6, "damage": 14, "range": 2.1, "cooldown": 1.5},
+	# guards the halls of a cave; slow, but hits hard
+	"golem": {"hp": 18, "drop": "stone", "speed": 3.0, "damage": 16, "range": 2.2, "cooldown": 1.9, "hostile": true},
+	# rooted next to a tree, whips players with its vines from far away
+	"plant": {"hp": 18, "drop": "wood", "speed": 0.0, "damage": 12, "range": 6.5, "sight": 10.0, "cooldown": 1.9, "hostile": true},
 }
-const ANIMAL_TYPES := ["cow", "chicken", "shadow"]
+const ANIMAL_TYPES := ["cow", "chicken", "shadow", "bear", "golem", "plant"]
+## Damage to a stone golem, 1 with everything else.
+const GOLEM_DAMAGE := {"pickaxe": 3, "sword": 2}
+## Damage to a whip plant, 1 with everything else.
+const PLANT_DAMAGE := {"axe": 3, "sword": 3}
+
+
+static func plant_damage(held: String) -> int:
+	return roundi(PLANT_DAMAGE.get(base(held), 1) * power(held))
+
+
+static func golem_damage(held: String) -> int:
+	return roundi(GOLEM_DAMAGE.get(base(held), 1) * power(held))
+
+
+static func shadow_damage(held: String) -> int:
+	return roundi(2 * power(held)) if base(held) == "sword" else 1
+
+
+## "iron_axe" -> "axe", everything that isn't made from ore stays the same.
+static func base(id: String) -> String:
+	return String(def(id).get("base", id.get_slice("@", 0)))
+
+
+static func power(id: String) -> float:
+	return float(def(id).get("power", 1.0)) * float(shape(id).get("damage", 1.0))
+
+
+## What an anvil makes out of a sword ("" is the normal one) and how that fights. pause: time
+## between two hits, reach: extra metres, sweep: also hits a second enemy this close to the first.
+const SWORD_SHAPES := {
+	"": {},
+	"longsword": {"damage": 1.35, "pause": 1.35, "reach": 1.0},
+	"katana": {"damage": 0.85, "pause": 0.65},
+	"ottoman": {"damage": 1.1, "pause": 1.1, "sweep": 3.0},
+}
+const REFORGE_COST := {"iron": 2}
+const ATTACK_PAUSE := 0.42 # seconds between two hits
+
+
+static func shape_name(id: String) -> String:
+	return id.get_slice("@", 1) if "@" in id else ""
+
+
+static func shape(id: String) -> Dictionary:
+	return SWORD_SHAPES.get(shape_name(id), {})
+
+
+## The same sword in another shape.
+static func reshaped(id: String, new_shape: String) -> String:
+	return id.get_slice("@", 0) + ("@" + new_shape if new_shape != "" else "")
+
+
+static func attack_pause(held: String) -> float:
+	return ATTACK_PAUSE * float(shape(held).get("pause", 1.0))
+
+
+## Hits it takes to break a tree, rock or ore with the right tool.
+static func hits_needed(node_type: String, tool: String) -> int:
+	return ceili(int(NODES[node_type].hits) / power(tool))
+
+
+## What the worn ring does for "heal", "guard" or "strength", 1 without such a ring.
+static func ring_effect(inv: Array, effect: String) -> float:
+	if inv.size() <= ACCESSORY_SLOT or inv[ACCESSORY_SLOT].is_empty():
+		return 1.0
+	return float(def(inv[ACCESSORY_SLOT].id).get(effect, 1.0))
+
+
+## May this stack lie in this slot of a player's inventory?
+static func fits_slot(slot: int, stack: Dictionary) -> bool:
+	return slot < TOTAL_SLOTS or stack.is_empty() or def(stack.id).kind == EQUIP_SLOTS[slot - TOTAL_SLOTS]
 
 const MAX_HP := 100.0
 
@@ -74,7 +199,7 @@ const NIGHT_END := 0.97
 static func is_night(t: float) -> bool:
 	return t >= NIGHT_START and t < NIGHT_END
 
-## Damage to cows and chickens (they have hp * HUNT_SWORD): other tools need twice as many
+## Damage to cows, chickens and bears (they have hp * HUNT_SWORD): other tools need twice as many
 ## hits as a sword, bare hands (or any other item) three times as many.
 const HUNT_SWORD := 6
 const HUNT_TOOL := 3
@@ -82,8 +207,8 @@ const HUNT_HAND := 2
 
 
 static func hunt_damage(held: String) -> int:
-	if held == "sword":
-		return HUNT_SWORD
+	if base(held) == "sword":
+		return roundi(HUNT_SWORD * power(held))
 	return HUNT_TOOL if held != "" and def(held).kind == "tool" else HUNT_HAND
 
 
@@ -91,10 +216,12 @@ const HITS_WITH_TOOL := 4
 const HITS_BY_HAND := 10
 
 ## Harvestable world objects. tool = the "harvests" value of the tool that works best,
-## hits = hits with that tool, hand = can it be broken without the tool (10 hits), n = how many
+## hits = hits with that tool, hand = can it be broken without the tool (by_hand hits, normally 10), n = how many
 ## items it drops. pickup = lies on the ground and goes straight into the inventory.
 const NODES := {
 	"tree": {"drop": "wood", "n": 3, "tool": "tree", "hits": 4, "hand": true},
+	# oaks and blossom trees of the flower meadows
+	"big_tree": {"drop": "wood", "n": 6, "tool": "tree", "hits": 6, "hand": true, "by_hand": 15},
 	"stone": {"drop": "stone", "n": 3, "tool": "stone", "hits": 4, "hand": true},
 	"stick": {"drop": "wood", "pickup": true},
 	"small_rock": {"drop": "stone", "pickup": true},
@@ -141,6 +268,7 @@ const USES := {
 		{"kind": "chair", "idx": 0, "pos": Vector3(0, 9.4, 4.4), "reach": 2.0},
 	],
 	"chest": [{"kind": "chest", "idx": 0, "pos": Vector3(0, 0.4, 0), "reach": 2.2}],
+	"anvil": [{"kind": "anvil", "idx": 0, "pos": Vector3(0, 0.6, 0), "reach": 2.4}],
 }
 
 ## Upgrades for a finished castle, bought from its chair. The cost is taken out of the chest
@@ -249,7 +377,7 @@ static func building_done(b: Dictionary) -> bool:
 
 
 static func def(id: String) -> Dictionary:
-	return DEFS.get(id, {})
+	return DEFS.get(id.get_slice("@", 0), {})
 
 
 static func max_stack(id: String) -> int:
@@ -281,8 +409,8 @@ static func name_key(id: String) -> String:
 
 static func new_inventory() -> Array:
 	var inv: Array = []
-	inv.resize(TOTAL_SLOTS)
-	for i in TOTAL_SLOTS:
+	inv.resize(ALL_SLOTS)
+	for i in ALL_SLOTS:
 		inv[i] = {}
 	return inv
 
@@ -306,7 +434,7 @@ static func add(inv: Array, id: String, n: int) -> int:
 				var put: int = mini(ms - s.n, n)
 				s.n += put
 				n -= put
-	for i in inv.size():
+	for i in mini(inv.size(), TOTAL_SLOTS): # nothing lands in the slots for worn things
 		if n <= 0:
 			break
 		if inv[i].is_empty():

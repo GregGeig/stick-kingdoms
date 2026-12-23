@@ -5,6 +5,7 @@ const Player := preload("res://scripts/game/player.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const InventoryUI := preload("res://scripts/ui/inventory_ui.gd")
 const UpgradeUI := preload("res://scripts/ui/upgrade_ui.gd")
+const AnvilUI := preload("res://scripts/ui/anvil_ui.gd")
 const SettingsPanel := preload("res://scripts/ui/settings_panel.gd")
 const ServerLogic := preload("res://scripts/server/server.gd")
 
@@ -30,11 +31,12 @@ var _t := 0.0
 var _env: Dictionary # {env, sky, sun, moon}
 var _stars: MeshInstance3D
 var _daylight_wait := 0.0
-const ANIMAL_SOUND := {"cow": "moo", "chicken": "cluck", "shadow": "growl"}
+const ANIMAL_SOUND := {"cow": "moo", "chicken": "cluck", "shadow": "growl", "bear": "roar", "golem": "rumble", "plant": "hiss"}
 
 
 func _ready() -> void:
 	gen = WorldGen.new(int(data.seed))
+	gen.keep_clear(data.buildings)
 	_env = WorldBuilder.make_environment(self)
 	_stars = _make_stars()
 	add_child(_stars)
@@ -69,6 +71,7 @@ func _ready() -> void:
 	hud.game = self
 	_ui_layer.add_child(hud)
 	hud.set_pin(data.pin)
+	hud.map.deaths = me.get("deaths", []).duplicate()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	# network
 	Net.node_state.connect(_on_node_state)
@@ -195,6 +198,24 @@ func nearest_drop(pos: Vector3, max_d: float) -> int:
 	return best
 
 
+## The closest ore in reach that the player looks towards, {} if there is none.
+func ore_ahead(pos: Vector3, yaw: float) -> Dictionary:
+	var ahead := Vector2(-sin(yaw), -cos(yaw))
+	var best := {}
+	var bd := Items.REACH - 0.5
+	for id in _nodes:
+		var body: StaticBody3D = _nodes[id]
+		var type: String = body.get_meta("kind")
+		if not type in Items.ORES or _removed.has(str(id)):
+			continue
+		var to := body.global_position - pos
+		var flat := Vector2(to.x, to.z)
+		if to.length() < bd and (flat.length() < 0.5 or absf(ahead.angle_to(flat)) < 0.7):
+			bd = to.length()
+			best = {"type": type, "id": id}
+	return best
+
+
 ## The closest stick or small rock lying around, or {}.
 func nearest_pickup(pos: Vector3, max_d: float) -> Dictionary:
 	var best := {}
@@ -225,6 +246,22 @@ func open_station() -> void:
 	if inventory_ui == null and pause_ui == null:
 		_toggle_inventory(true)
 		Audio.play("click", 0.0)
+
+
+func open_anvil() -> void:
+	if inventory_ui != null or pause_ui != null:
+		return
+	# take a sword from the hotbar into the hand if there is one
+	if Items.base(Net.held_item_id()) != "sword":
+		for k in Items.HOTBAR_SIZE:
+			if not Net.inventory[k].is_empty() and Items.base(Net.inventory[k].id) == "sword":
+				select_slot(k)
+				break
+	inventory_ui = AnvilUI.new()
+	inventory_ui.game = self
+	_ui_layer.add_child(inventory_ui)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Audio.play("click", 0.0)
 
 
 func station_in_reach() -> bool:
@@ -288,7 +325,9 @@ func _process(delta: float) -> void:
 		root.position = root.position.lerp(a.pos, clampf(delta * 8.0, 0, 1))
 		root.rotation.y = lerp_angle(root.rotation.y, a.rot, clampf(delta * 8.0, 0, 1))
 		a.phase += delta * (6.0 + a.moving * 6.0) * (1.0 if a.moving > 0 else 0.0)
-		var sw := sin(a.phase) * 0.5 * minf(a.moving, 1.0)
+		var hits: bool = a.moving > 2.5
+		a.hit = move_toward(a.get("hit", 0.0), 1.0 if hits else 0.0, delta * (7.0 if hits else 3.0))
+		var sw := sin(a.phase) * 0.5 * (0.0 if hits else minf(a.moving, 1.0))
 		for k in a.legs.size():
 			a.legs[k].rotation.x = sw if k % 2 == 0 else -sw
 		if a.type == "shadow":
@@ -298,6 +337,26 @@ func _process(delta: float) -> void:
 			var sq := 1.0 + sin(a.phase * 1.8) * 0.08 * minf(a.moving, 1.0)
 			a.head.scale = Vector3(1.0 / sq, sq, 1.0 / sq)
 			a.head.rotation.z = sin(_t * 25.0 + id) * 0.03
+		elif a.type == "golem":
+			a.head.rotation.y = sin(_t * 0.7 + id) * 0.25 * (1.0 if a.moving < 1.5 else 0.0)
+			for k in 2:
+				# both fists up, then down on the player
+				a.arms[k].rotation.x = (sw if k == 0 else -sw) * 0.8 + sin(a.hit * PI) * 2.6 + a.hit * 0.7
+		elif a.type == "plant":
+			var lashing: bool = a.moving > 3.5
+			if lashing and a.get("lash", 0.0) == 0.0 and a.get("raised", 0.0) > 0.1:
+				Audio.play_at("whip", root.position + Vector3(0, 1, 0), self)
+			a.lash = move_toward(a.get("lash", 0.0), 1.0 if lashing else 0.0, delta * (8.0 if lashing else 2.2))
+			a.raised = move_toward(a.get("raised", 0.0), 1.0 if a.moving > 2.5 else 0.35 if a.moving > 1.5 else 0.0, delta * (3.5 if a.moving > 2.5 else 1.5))
+			Models.pose_vines(a.vines, a.raised, a.lash, _t + id)
+			# the mouth opens when somebody is close
+			var gape: float = (0.12 + 0.04 * sin(_t * 1.5 + id)) + a.raised * 0.35 + a.lash * 0.2
+			a.head.get_node("Upper").rotation.x = gape
+			a.head.get_node("Lower").rotation.x = -gape
+			a.head.rotation.z = sin(_t * 0.9 + id) * 0.1
+		elif a.type == "bear":
+			a.head.rotation.x = sin(_t * 1.3 + id) * 0.08 + a.hit * 0.5 - (0.15 if a.moving > 1.5 else 0.0)
+			a.body.rotation.x = sin(a.hit * PI) * 0.35
 		else:
 			a.head.rotation.x = sin(_t * 1.3 + id) * 0.1 + (0.0 if a.moving > 0 else 0.25)
 	# remote players interpolate
@@ -344,6 +403,8 @@ func _update_hint() -> void:
 				text = tr("HINT_CHEST")
 			"chair":
 				text = tr("HINT_SIT")
+			"anvil":
+				text = tr("HINT_ANVIL")
 		if held == "chest":
 			text += "   " + tr("HINT_PLACE")
 	elif station_in_reach():
@@ -392,11 +453,11 @@ func _on_node_state(id: int, alive: bool) -> void:
 		if body and Items.is_pickup(body.get_meta("kind")):
 			_set_node_visible(id, false)
 		elif body:
-			Audio.play_at("fall" if body.get_meta("kind") == "tree" else "break", body.global_position, self)
+			Audio.play_at("fall" if body.get_meta("kind") in ["tree", "big_tree"] else "break", body.global_position, self)
 			var vis: Node3D = body.get_node("Visual")
 			var s := vis.scale
 			var tw := vis.create_tween()
-			if body.get_meta("kind") == "tree":
+			if body.get_meta("kind") in ["tree", "big_tree"]:
 				tw.tween_property(vis, "rotation:x", PI / 2.1, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 			else:
 				tw.tween_property(vis, "scale", s * 0.1, 0.35)
@@ -418,7 +479,7 @@ func _on_node_hit(id: int) -> void:
 	tw.tween_property(vis, "rotation:z", 0.0, 0.08)
 	var pos := body.global_position + Vector3(0, 1.0, 0)
 	if player.global_position.distance_to(pos) > 5.0:
-		Audio.play_at("chop" if body.get_meta("kind") == "tree" else "mine", pos, self)
+		Audio.play_at("chop" if body.get_meta("kind") in ["tree", "big_tree"] else "mine", pos, self)
 
 
 # ================================================================ drops & buildings
@@ -555,6 +616,7 @@ func building_by_id(id: int) -> Dictionary:
 ## A castle got its moat: dig it into the ground and put everything around it back on top.
 func _dig_moat(b: Dictionary) -> void:
 	gen.add_moat(b)
+	hud.map.repaint(Vector3(b.x, b.y, b.z), WorldGen.MOAT_REACH)
 	var center := Vector3(b.x, b.y, b.z)
 	chunks.rebuild(center, WorldGen.MOAT_REACH * 1.45)
 	ServerLogic.reseat(_buildings, gen)
@@ -614,6 +676,12 @@ func _make_animal(type_idx: int) -> Dictionary:
 			parts = Models.cow()
 		1:
 			parts = Models.chicken()
+		3:
+			parts = Models.bear()
+		4:
+			parts = Models.golem()
+		5:
+			parts = Models.plant()
 		_:
 			parts = Models.shadow_bush()
 	var area := Area3D.new()
@@ -622,14 +690,14 @@ func _make_animal(type_idx: int) -> Dictionary:
 	area.monitoring = false
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
-	sh.size = [Vector3(1.0, 1.5, 2.0), Vector3(0.5, 0.8, 0.6), Vector3(1.0, 1.1, 1.0)][clampi(type_idx, 0, 2)]
+	sh.size = [Vector3(1.0, 1.5, 2.0), Vector3(0.5, 0.8, 0.6), Vector3(1.0, 1.1, 1.0), Vector3(1.3, 1.6, 2.3), Vector3(1.6, 2.3, 1.2), Vector3(1.3, 2.1, 1.3)][clampi(type_idx, 0, 5)]
 	cs.shape = sh
 	cs.position.y = sh.size.y / 2
 	area.add_child(cs)
 	area.add_child(parts.root)
 	area.set_meta("kind", "animal")
 	parts.root = area
-	parts.type = Items.ANIMAL_TYPES[clampi(type_idx, 0, 2)]
+	parts.type = Items.ANIMAL_TYPES[clampi(type_idx, 0, 5)]
 	parts.phase = 0.0
 	parts.moving = 0.0
 	return parts
@@ -676,9 +744,12 @@ func _on_animal_removed(id: int, killed: bool) -> void:
 	var root: Node3D = _animals[id].root
 	var type: String = _animals[id].type
 	_animals.erase(id)
+	if type in ["golem", "plant"] and not killed:
+		root.queue_free() # too far away
+		return
 	var tw := root.create_tween()
-	if not killed or type == "shadow":
-		# shadow bushes crumble (killed) or burn in the sunrise
+	if not killed or type in ["shadow", "golem", "plant"]:
+		# golems and shadow bushes crumble (killed), the bushes also burn in the sunrise
 		Audio.play_at("sizzle" if not killed else "break", root.global_position, self)
 		tw.tween_property(root, "scale", Vector3(1.3, 0.2, 1.3), 0.35)
 		tw.tween_property(root, "scale", Vector3.ONE * 0.01, 0.25)
@@ -739,6 +810,7 @@ func _on_player_action(peer: int, action: String) -> void:
 func _on_respawned(pos: Vector3) -> void:
 	if inventory_ui and inventory_ui.chest_mode:
 		_toggle_inventory()
+	hud.map.add_death(player.global_position)
 	player.stand_up()
 	player.global_position = pos
 	player.velocity = Vector3.ZERO

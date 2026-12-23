@@ -15,6 +15,8 @@ var picked := false:
 		picked = v
 		queue_redraw()
 var key_hint := ""
+var empty_icon := "" # shown faintly while the slot is empty
+var empty_tip := ""
 
 var _icon: ItemIcon
 var _count: Label
@@ -42,14 +44,33 @@ func _init(p_index: int = 0, p_size: float = 72.0) -> void:
 	add_child(_count)
 
 
+## What a tool made from ore or a ring does.
+static func describe(id: String) -> String:
+	var d := Items.def(id)
+	var about: Array = []
+	if Items.shape_name(id) != "":
+		about.append(TranslationServer.translate("SHAPE_%s_NOTE" % Items.shape_name(id).to_upper()))
+	if d.has("power"):
+		about.append(TranslationServer.translate("DESC_TOOL") % [String.num(d.power, 1), int(d.durability)])
+	if not about.is_empty():
+		return "\n".join(about)
+	if d.kind == "accessory":
+		return TranslationServer.translate("DESC_" + id.to_upper())
+	return ""
+
+
 func set_stack(s: Dictionary) -> void:
 	stack = s
-	_icon.item_id = "" if s.is_empty() else String(s.id)
+	_icon.item_id = empty_icon if s.is_empty() else String(s.id)
+	_icon.modulate = Color(1, 1, 1, 0.22) if s.is_empty() else Color.WHITE
 	_count.text = str(s.n) if not s.is_empty() and int(s.n) > 1 else ""
 	if s.is_empty():
-		tooltip_text = ""
+		tooltip_text = tr(empty_tip) if empty_tip != "" else ""
 	else:
 		var tip := tr(Items.name_key(s.id))
+		var about := describe(s.id)
+		if about != "":
+			tip += "\n" + about
 		if s.has("d"):
 			tip += "\n" + tr("TIP_DURABILITY") % [int(s.d), int(Items.def(s.id).durability)]
 		if Items.def(s.id).kind == "food":

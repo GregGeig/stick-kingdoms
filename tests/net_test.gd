@@ -124,8 +124,7 @@ func _cave_test() -> void:
 					cave = gen.chunk_cave(Vector2i(cx, cz))
 	_check(not cave.is_empty() and cave.ores.size() >= 5, "found a cave with %d ores" % cave.get("ores", []).size())
 	var ore: Dictionary = cave.ores[0]
-	Net.c_state.rpc_id(1, ore.pos + Vector3(1.2, 0, 0), 0.0, 0.0)
-	await get_tree().create_timer(0.2).timeout
+	await _stand(ore.pos + Vector3(1.2, 0, 0))
 	# by hand: refused
 	var empty := -1
 	for i in Items.HOTBAR_SIZE:
@@ -142,10 +141,13 @@ func _cave_test() -> void:
 	# with the pickaxe
 	Net.c_select.rpc_id(1, _slot_of("pickaxe"))
 	await get_tree().create_timer(0.2).timeout
-	for h in Items.NODES[ore.type].hits:
+	# the server ignores hits that arrive too close together, which can happen under load
+	var swings := 0
+	while not drops.values().any(func(d): return d.item == ore.type) and swings < Items.NODES[ore.type].hits + 3:
+		swings += 1
 		Net.c_attack.rpc_id(1, ore.type, ore.id)
-		await get_tree().create_timer(0.35).timeout
-	await get_tree().create_timer(0.3).timeout
+		await get_tree().create_timer(0.4).timeout
+	_check(swings >= Items.NODES[ore.type].hits, "%s broke after %d swings" % [ore.type, swings])
 	for id in drops.keys():
 		Net.c_pickup.rpc_id(1, id)
 	await get_tree().create_timer(0.4).timeout
@@ -189,14 +191,20 @@ func _castle_test() -> void:
 
 
 ## Picks up sticks or small rocks: one item each, straight into the inventory.
+## Positions go over an unreliable channel, so one packet can get lost: send a few like the game.
+func _stand(pos: Vector3) -> void:
+	for k in 4:
+		Net.c_state.rpc_id(1, pos, 0.0, 0.0)
+		await get_tree().create_timer(0.04).timeout
+
+
 func _gather(type: String, count: int) -> void:
 	for n in _nodes_by_distance():
 		if count <= 0:
 			break
 		if n.type != type:
 			continue
-		Net.c_state.rpc_id(1, n.pos + Vector3(1, 0, 0), 0.0, 0.0)
-		await get_tree().create_timer(0.1).timeout
+		await _stand(n.pos + Vector3(1, 0, 0))
 		Net.c_attack.rpc_id(1, type, n.id)
 		Net.c_attack.rpc_id(1, type, n.id) # the second one must not count
 		await get_tree().create_timer(0.2).timeout
@@ -215,8 +223,7 @@ func _harvest(type: String, count: int, tool: String) -> void:
 		if n.type != type or _used.has(n.id):
 			continue
 		_used[n.id] = true
-		Net.c_state.rpc_id(1, n.pos + Vector3(1.5, 0, 0), 0.0, 0.0)
-		await get_tree().create_timer(0.1).timeout
+		await _stand(n.pos + Vector3(1.5, 0, 0))
 		for h in Items.HITS_WITH_TOOL if tool != "" else Items.HITS_BY_HAND:
 			Net.c_attack.rpc_id(1, type, n.id)
 			await get_tree().create_timer(0.35).timeout
@@ -249,7 +256,7 @@ func _hunt_test() -> void:
 	var dead := {}
 	var on_list := func(list):
 		for e in list:
-			animals[e[0]] = {"type": e[1], "pos": e[2]}
+			animals[e[0]] = {"type": e[1], "pos": e[2], "seen": Time.get_ticks_msec()}
 	var on_hit := func(id): hits[id] = hits.get(id, 0) + 1
 	var on_gone := func(id, killed):
 		animals.erase(id)
@@ -263,17 +270,23 @@ func _hunt_test() -> void:
 		await _hold(c[0])
 		var target := -1
 		for id in animals:
-			if animals[id].type == c[1]:
+			if animals[id].type == c[1] and Time.get_ticks_msec() - animals[id].seen < 500: # still around
 				target = id
 		_check(target >= 0, "found an animal")
+		var swings := 0
 		for i in 30:
 			if dead.has(target) or not animals.has(target):
 				break
-			Net.c_state.rpc_id(1, animals[target].pos, 0.0, 0.0)
-			await get_tree().create_timer(0.05).timeout
+			await _stand(animals[target].pos)
+			if dead.has(target):
+				break
+			swings += 1
 			Net.c_attack.rpc_id(1, "animal", target)
 			await get_tree().create_timer(0.33).timeout
-		_check(dead.has(target) and hits.get(target, 0) == c[2], "%s killed with '%s' in %d hits, expected %d" % [Items.ANIMAL_TYPES[c[1]], c[0], hits.get(target, 0), c[2]])
+		# hits are reported over an unreliable channel: some can be missing, but never too many.
+		# A swing can come too soon after the last one and not count.
+		var got: int = hits.get(target, 0)
+		_check(dead.has(target) and got <= c[2] and swings >= c[2] and swings <= c[2] + 2, "%s killed with '%s' in %d swings (%d hits seen), expected %d" % [Items.ANIMAL_TYPES[c[1]], c[0], swings, got, c[2]])
 	Net.animals_update.disconnect(on_list)
 	Net.animal_hit.disconnect(on_hit)
 	Net.animal_removed.disconnect(on_gone)

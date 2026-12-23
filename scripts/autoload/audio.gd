@@ -1,6 +1,8 @@
 extends Node
 ## All music and sound effects are synthesized at startup (no external audio files).
-## Music: a looping medieval lute tune in D dorian (Karplus-Strong plucked strings).
+## Music: a looping medieval dance in D dorian, like an estampie: short parts that come back
+## with an open and a closed ending. Played by a lute (Karplus-Strong plucked strings), a
+## wooden flute, the drone of a hurdy-gurdy, a hand drum and finger cymbals.
 
 const SR := 22050
 
@@ -94,7 +96,7 @@ static func _env(t: float, dur: float, attack: float = 0.005) -> float:
 const SFX_LEN := {
 	"chop": 0.18, "mine": 0.3, "hit": 0.14, "pickup": 0.12, "craft": 0.3, "place": 0.3,
 	"break": 0.35, "click": 0.05, "fall": 0.6, "eat": 0.3, "sizzle": 0.7, "moo": 0.9, "cluck": 0.25, "hurt": 0.25, "growl": 0.8,
-	"door": 0.4, "cannon": 0.6,
+	"door": 0.4, "cannon": 0.6, "roar": 1.0, "rumble": 0.8, "whip": 0.4, "hiss": 0.7,
 }
 
 
@@ -143,6 +145,20 @@ static func _sample(name: String, t: float, n: float) -> float:
 			return (ph * 2.0 - 1.0) * 0.12 * _env(t, 0.3, 0.05) + (sin(TAU * 90.0 * t) * 0.6 * _env(t - 0.25, 0.15) if t > 0.25 else 0.0)
 		"cannon":
 			return (sin(TAU * (75.0 - 40.0 * t) * t) * 0.9 + n * 0.8 * _env(t, 0.2)) * _env(t, 0.6)
+		"roar":
+			var f := 78.0 + sin(t * 4.0) * 14.0
+			var ph := fmod(f * t, 1.0)
+			return ((ph * 2.0 - 1.0) * 0.45 + n * 0.45) * _env(t, 1.0, 0.12) * (0.7 + 0.3 * sin(t * 70.0))
+		"rumble":
+			# stone grinding on stone
+			return (n * 0.9 * absf(sin(t * 21.0)) + sin(TAU * 48.0 * t) * 0.5) * _env(t, 0.8, 0.1)
+		"whip":
+			# rising swish, then the crack
+			if t < 0.16:
+				return n * 0.35 * pow(t / 0.16, 2.0)
+			return (n * 1.1 + sin(TAU * 900.0 * t) * 0.3) * _env(t - 0.16, 0.12, 0.001)
+		"hiss":
+			return n * 0.35 * _env(t, 0.7, 0.15) * (0.75 + 0.25 * sin(t * 38.0))
 		"growl":
 			var f := 55.0 + sin(t * 30.0) * 8.0
 			var ph := fmod(f * t, 1.0)
@@ -164,38 +180,104 @@ func _synth(name: String, dur: float) -> AudioStreamWAV:
 
 # ------------------------------------------------------------------ music
 
-const BEAT := 0.6
-const MELODY := [
-	[62, 1], [65, 1], [67, 1], [69, 2], [67, 1], [65, 1], [64, 1], [62, 1], [64, 2], [57, 1],
-	[62, 1], [65, 1], [67, 1], [69, 1], [72, 1], [69, 1], [67, 1], [65, 1], [64, 1], [62, 3],
-	[69, 1], [72, 1], [74, 1], [72, 2], [69, 1], [67, 1], [69, 1], [65, 1], [64, 2], [60, 1],
-	[62, 1], [64, 1], [65, 1], [67, 1], [69, 1], [67, 1], [65, 1], [64, 1], [60, 1], [62, 3],
+const STEP := 0.215 # seconds per eighth note, six of them are a bar
+const BARS := 8 # per part
+# [midi note, eighths]
+const PART_A := [
+	[69, 2], [67, 1], [69, 2], [71, 1], [72, 2], [71, 1], [69, 3],
+	[67, 2], [65, 1], [67, 2], [69, 1], [64, 3], [64, 2], [60, 1],
+	[62, 2], [64, 1], [65, 2], [67, 1], [69, 2], [67, 1], [65, 1], [64, 1], [62, 1],
+	[64, 2], [62, 1], [60, 2], [64, 1],
 ]
-const BASS := [38, 38, 38, 45, 38, 41, 36, 38, 41, 41, 36, 45, 38, 36, 36, 38]
+const PART_B := [
+	[74, 3], [74, 2], [72, 1], [71, 2], [72, 1], [69, 3],
+	[72, 2], [71, 1], [69, 2], [67, 1], [69, 6],
+	[74, 2], [76, 1], [77, 2], [76, 1], [74, 1], [72, 1], [71, 1], [69, 3],
+	[67, 2], [69, 1], [65, 2], [64, 1], [62, 6],
+]
+const PART_C := [
+	[62, 3], [69, 3], [67, 2], [65, 1], [64, 3],
+	[65, 2], [67, 1], [69, 2], [65, 1], [64, 6],
+	[60, 2], [62, 1], [64, 2], [65, 1], [67, 1], [65, 1], [64, 1], [65, 3],
+	[64, 2], [62, 1], [60, 2], [57, 1], [62, 6],
+]
+const OPEN := [[64, 6]]
+const CLOSED := [[62, 6]]
+# lowest note of every bar
+const BASS_A := [38, 38, 36, 36, 38, 38, 36]
+const BASS_B := [38, 43, 36, 45, 38, 43, 36, 38]
+const BASS_C := [38, 36, 41, 36, 36, 41, 45, 38]
+
+
+## The whole piece: [melody, bass, lute, flute (loudness), flute octave, drum, cymbals].
+static func _parts() -> Array:
+	var a_open := PART_A + OPEN
+	var a_closed := PART_A + CLOSED
+	var bass_open := BASS_A + [45]
+	var bass_closed := BASS_A + [38]
+	return [
+		[a_open, bass_open, 0.3, 0.0, 12, 0.5, 0.0],
+		[a_closed, bass_closed, 0.28, 0.09, 12, 0.8, 0.0],
+		[PART_B, BASS_B, 0.26, 0.13, 0, 1.0, 0.6],
+		[PART_B, BASS_B, 0.28, 0.13, 0, 1.0, 1.0],
+		[PART_C, BASS_C, 0.0, 0.13, 12, 0.0, 0.0],
+		[PART_C, BASS_C, 0.28, 0.08, 12, 0.6, 0.0],
+		[a_open, bass_open, 0.28, 0.1, 12, 1.0, 0.6],
+		[a_closed, bass_closed, 0.28, 0.1, 12, 1.0, 1.0],
+	]
 
 
 func _render_music() -> void:
-	var total_beats := BASS.size() * 3
-	var n := int(total_beats * BEAT * SR)
+	call_deferred("_start_music", _to_wav(compose(), true))
+
+
+static func compose() -> PackedFloat32Array:
+	var parts := _parts()
+	var bar := 6 * STEP
 	var mix := PackedFloat32Array()
-	mix.resize(n)
+	mix.resize(int(parts.size() * BARS * bar * SR))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var t := 0.0
-	for note in MELODY:
-		_pluck(mix, int(t * SR), _midi(note[0]), 1.6, 0.32, rng)
-		t += note[1] * BEAT
-	for bar in BASS.size():
-		var root: int = BASS[bar]
-		var start := bar * 3 * BEAT
-		_pluck(mix, int(start * SR), _midi(root), 2.0, 0.3, rng)
-		_pluck(mix, int((start + BEAT) * SR), _midi(root + 7), 1.2, 0.16, rng)
-		_pluck(mix, int((start + 2 * BEAT) * SR), _midi(root + 12), 1.2, 0.14, rng)
-		# soft tabor drum
-		_drum(mix, int(start * SR), 0.3, rng)
-		_drum(mix, int((start + 2 * BEAT) * SR), 0.12, rng)
-	var wav := _to_wav(mix, true)
-	call_deferred("_start_music", wav)
+	_drone(mix)
+	for k in parts.size():
+		var part: Array = parts[k]
+		var start := k * BARS * bar
+		var t := start
+		for note in part[0]:
+			var length: float = note[1] * STEP
+			if part[2] > 0.0:
+				_pluck(mix, int(t * SR), _midi(note[0]), 1.3, part[2], rng)
+			if part[3] > 0.0:
+				_flute(mix, int(t * SR), _midi(note[0] + part[4]), length, part[3], rng)
+			t += length
+		for b in BARS:
+			var at := start + b * bar
+			var root: int = part[1][b]
+			_pluck(mix, int(at * SR), _midi(root), 1.8, 0.26, rng)
+			_pluck(mix, int((at + 2 * STEP) * SR), _midi(root + 7), 0.9, 0.12, rng)
+			_pluck(mix, int((at + 3 * STEP) * SR), _midi(root + 12), 1.0, 0.16, rng)
+			_pluck(mix, int((at + 5 * STEP) * SR), _midi(root + 7), 0.7, 0.1, rng)
+			if part[5] > 0.0:
+				_drum(mix, int(at * SR), 0.3 * part[5], 72.0, rng)
+				_drum(mix, int((at + 2 * STEP) * SR), 0.09 * part[5], 170.0, rng)
+				_drum(mix, int((at + 3 * STEP) * SR), 0.2 * part[5], 88.0, rng)
+				_drum(mix, int((at + 5 * STEP) * SR), 0.12 * part[5], 170.0, rng)
+				if b % 4 == 3:
+					_drum(mix, int((at + 4 * STEP) * SR), 0.12 * part[5], 150.0, rng)
+			if part[6] > 0.0:
+				_cymbal(mix, int((at + 3 * STEP) * SR), 0.035 * part[6])
+	# a little echo like in a stone hall, then as loud as possible without clipping
+	var n := mix.size()
+	for delay in [int(0.061 * SR), int(0.137 * SR)]:
+		for i in n:
+			mix[i] += mix[i - delay] * 0.2 # a negative index is the end of the loop
+	var peak := 0.01
+	for v in mix:
+		peak = maxf(peak, absf(v))
+	var gain := 0.85 / peak
+	for i in n:
+		mix[i] *= gain
+	return mix
 
 
 func _start_music(wav: AudioStreamWAV) -> void:
@@ -208,29 +290,76 @@ static func _midi(m: int) -> float:
 	return 440.0 * pow(2.0, (m - 69) / 12.0)
 
 
+## A plucked string. The delay line is read between two samples, so high notes are in tune.
+## Everything that is longer than the piece goes on at its beginning: the loop has no gap.
 static func _pluck(mix: PackedFloat32Array, start: int, freq: float, dur: float, amp: float, rng: RandomNumberGenerator) -> void:
-	var period := int(SR / freq)
+	var delay := SR / freq - 0.5
+	var period := int(delay)
+	var part := delay - period
+	var w0 := 0.4985 * (1.0 - part)
+	var w1 := 0.4985
+	var w2 := 0.4985 * part
+	var size := period + 2
 	var buf := PackedFloat32Array()
-	buf.resize(period)
-	for i in period:
+	buf.resize(size)
+	for i in size:
 		buf[i] = rng.randf_range(-1.0, 1.0)
-	var len := int(dur * SR)
-	var idx := 0
-	for i in len:
-		var p := start + i
-		if p >= mix.size():
-			p -= mix.size() # wrap around so the loop has no gap
-		var nxt := (idx + 1) % period
-		var v := buf[idx]
-		buf[idx] = (v + buf[nxt]) * 0.4985
-		idx = nxt
-		mix[p] += v * amp
-	return
+	var n := int(dur * SR)
+	var total := mix.size()
+	var fade := int(0.05 * SR)
+	var idx := 0 # oldest sample, period + 2 ago
+	for i in n:
+		var i1 := idx + 1
+		if i1 == size:
+			i1 = 0
+		var i2 := i1 + 1
+		if i2 == size:
+			i2 = 0
+		var v := buf[i2] * w0 + buf[i1] * w1 + buf[idx] * w2
+		buf[idx] = v
+		idx = i1
+		mix[(start + i) % total] += v * amp * minf(1.0, float(n - i) / fade)
 
 
-static func _drum(mix: PackedFloat32Array, start: int, amp: float, rng: RandomNumberGenerator) -> void:
-	var len := int(0.25 * SR)
-	for i in len:
+## A wooden flute: few overtones, some breath, and vibrato on long notes.
+static func _flute(mix: PackedFloat32Array, start: int, freq: float, dur: float, amp: float, rng: RandomNumberGenerator) -> void:
+	var n := int(dur * 0.96 * SR)
+	var total := mix.size()
+	var phase := 0.0
+	var breath := 0.0
+	for i in n:
 		var t := float(i) / SR
-		var p := (start + i) % mix.size()
-		mix[p] += (sin(TAU * 70.0 * t) * 0.8 + rng.randf_range(-1, 1) * 0.15) * amp * (1.0 - t / 0.25) ** 3
+		var env := minf(1.0, t / 0.035) * minf(1.0, float(n - i) / (0.05 * SR))
+		phase += TAU * freq / SR * (1.0 + 0.005 * sin(TAU * 5.2 * t) * clampf((t - 0.25) * 4.0, 0.0, 1.0))
+		breath = breath * 0.7 + rng.randf_range(-0.3, 0.3)
+		mix[(start + i) % total] += (sin(phase) + 0.22 * sin(phase * 2.0) + 0.1 * sin(phase * 3.0) + breath * 0.09) * env * amp
+
+
+## The drone strings of a hurdy-gurdy (D and A) under the whole piece. The turns of the wheel
+## make it swell once a bar, so it also fits together at the ends of the loop.
+static func _drone(mix: PackedFloat32Array) -> void:
+	var n := mix.size()
+	var seconds := float(n) / SR
+	# whole numbers of waves in the loop
+	var low := TAU * roundf(_midi(50) * seconds) / n
+	var high := TAU * roundf(_midi(57) * seconds) / n
+	var wheel := TAU * _parts().size() * BARS / n
+	for i in n:
+		var a := low * i
+		var b := high * i
+		var v := sin(a) + 0.5 * sin(a * 2.0) + 0.3 * sin(a * 3.0) + 0.15 * sin(a * 5.0) + 0.7 * sin(b) + 0.3 * sin(b * 2.0) + 0.15 * sin(b * 3.0)
+		mix[i] += v * 0.022 * (1.0 + 0.3 * cos(wheel * i))
+
+
+static func _drum(mix: PackedFloat32Array, start: int, amp: float, freq: float, rng: RandomNumberGenerator) -> void:
+	var n := int(0.25 * SR)
+	for i in n:
+		var t := float(i) / SR
+		mix[(start + i) % mix.size()] += (sin(TAU * freq * t) * 0.8 + rng.randf_range(-1, 1) * 0.15) * amp * (1.0 - t / 0.25) ** 3
+
+
+static func _cymbal(mix: PackedFloat32Array, start: int, amp: float) -> void:
+	var n := int(0.5 * SR)
+	for i in n:
+		var t := float(i) / SR
+		mix[(start + i) % mix.size()] += (sin(TAU * 3140.0 * t) + 0.6 * sin(TAU * 4710.0 * t) + 0.4 * sin(TAU * 6890.0 * t)) * amp * exp(-t * 9.0)

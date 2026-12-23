@@ -11,13 +11,16 @@ const CHUNK_SIZE := CELL * CHUNK
 const SPAWN_FLAT := 14.0
 const NODE_ATTEMPTS := 11 # tree/stone placement attempts per chunk
 const ID_SPAN := 2000000 # chunk coordinate range used to encode node ids
-const ID_SLOTS := 64 # max nodes per chunk
+const ID_SLOTS := 128 # max nodes per chunk
 const _CACHE_MAX := 4096
-const CAVE_CHANCE := 0.11 # share of chunks with a cave
-const CAVE_RADIUS := 8.0 # dome radius in metres
-const CAVE_HEIGHT := 7.0
-const CAVE_DOOR_HEIGHT := 4.6
-const CAVE_DOOR := 0.34 # half-width of the entrance (radians around the dome)
+# Caves go into mountainsides: a cut in the slope leads to the entrance, behind it a system
+# of tunnels and rooms goes down below the untouched mountain (cave_gen.gd).
+const Caves := preload("res://scripts/world/cave_gen.gd")
+const CAVE_TRIES := 30 # places per chunk that are tried for an entrance
+const CAVE_CUT := 8 # the entrance is at most this far into the slope
+const CAVE_HOLLOW := 7.5 # half width of the hollow in front of the entrance
+const CAVE_SPACING := Caves.REACH * 2.0 + 4.0 # between the middles of two systems
+const CAVE_CHUNKS := 4 # a system reaches at most this many chunks from its entrance
 const SMALL_SLOT := 24 # node index of the first stick/small rock of a chunk
 const SMALL_COUNT := 7 # sticks and small rocks per chunk (a few more at spawn)
 const ORE_SLOT := 40 # node index of the first ore of a chunk's cave
@@ -27,8 +30,14 @@ var _noise := FastNoiseLite.new()
 var _detail := FastNoiseLite.new()
 var _snow_noise := FastNoiseLite.new()
 var _mountain_noise := FastNoiseLite.new()
+var _meadow_noise := FastNoiseLite.new()
+var _grove_noise := FastNoiseLite.new()
 var _chunk_cache := {} # Vector2i -> Array of node dicts
 var _cave_cache := {} # Vector2i -> cave dict ({} = no cave)
+var _grown_cache := {} # Vector2i -> cave dict, also of caves that are left out
+var _site_cache := {} # Vector2i -> place for an entrance ({} = none)
+var _cover_cache := {} # Vector2i -> caves that reach into the chunk
+var _no_caves := {} # chunks whose cave would be below an older building
 var _moats: Array = [] # castles with a moat, see add_moat
 var _natural := false # true while trees and caves are generated: they ignore moats
 
@@ -45,6 +54,16 @@ func _init(p_seed: int) -> void:
 	_snow_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_snow_noise.frequency = 0.006
 	_snow_noise.fractal_octaves = 2
+	_meadow_noise.seed = p_seed + 41
+	_meadow_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_meadow_noise.frequency = 0.005
+	# without this every world has a meadow right next to spawn
+	_meadow_noise.offset = Vector3(1370.0, 910.0, 0.0)
+	_meadow_noise.fractal_octaves = 2
+	_grove_noise.seed = p_seed + 43
+	_grove_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_grove_noise.frequency = 0.016
+	_grove_noise.fractal_octaves = 1
 	# mountain ranges: ridged noise, sparse and large
 	_mountain_noise.seed = p_seed + 23
 	_mountain_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -75,6 +94,18 @@ func snow_region(x: float, z: float) -> float:
 	return smoothstep(0.1, 0.28, _snow_noise.get_noise_2d(x, z)) * away
 
 
+## 0..1: how much a spot belongs to the flower meadows (big trees and fields of flowers), the
+## rarest biome.
+func meadow_region(x: float, z: float) -> float:
+	var away := smoothstep(30.0, 55.0, Vector2(x, z).length())
+	return smoothstep(0.3, 0.4, _meadow_noise.get_noise_2d(x, z)) * away * (1.0 - snow_region(x, z))
+
+
+## In the meadows: 0 in an open field of flowers, 1 in a grove of big trees.
+func grove_at(x: float, z: float) -> float:
+	return smoothstep(-0.05, 0.15, _grove_noise.get_noise_2d(x, z))
+
+
 ## 0..1 snow cover at a point with ground height h (snowy biome or high up).
 func snow_at(x: float, z: float, h: float) -> float:
 	return maxf(snow_region(x, z), smoothstep(12.5, 15.5, h))
@@ -82,6 +113,15 @@ func snow_at(x: float, z: float, h: float) -> float:
 
 func vertex_height(i: int, j: int) -> float:
 	var h := height_at(i * CELL, j * CELL)
+	# the cut that leads to a cave's entrance; above the cave itself the mountain stays
+	var cave := chunk_cave(chunk_of(i * CELL, j * CELL))
+	if not cave.is_empty():
+		var p := cave_local(cave, i * CELL, j * CELL)
+		if p.y < 0.5 and p.y > -cave.cut - 0.5 and absf(p.x) < CAVE_HOLLOW:
+			# a hollow: level in the middle, its sides rise more and more, and it gets narrower
+			# towards the entrance
+			var side := maxf(absf(p.x) - 2.2, 0.0)
+			h = minf(h, cave.entrance.y + (side * 0.25 + side * side * 0.3) * (1.0 + 3.0 * smoothstep(-5.0, 0.0, p.y)))
 	if not _natural:
 		for m in _moats:
 			h = _moat_height(m, i * CELL, j * CELL, h)
@@ -131,7 +171,7 @@ func water_y(x: float, z: float) -> float:
 	return NAN
 
 
-## Exact height of the terrain mesh (matches its triangulation).
+## Height of the ground on the surface. Matches the triangulation of the terrain mesh.
 func ground_y(x: float, z: float) -> float:
 	var gx := x / CELL
 	var gz := z / CELL
@@ -178,7 +218,7 @@ func building_y(type: String, x: float, z: float, rot: float) -> float:
 	return r.y + 0.06 if d.get("raised", false) else r.x - 0.04
 
 
-## True where it is too high or steep for trees, stones and animals (or inside a cave).
+## True where it is too high or steep for trees, stones and animals (or at the entrance of a cave).
 func is_rough(x: float, z: float) -> bool:
 	if not cave_at(x, z, 1.5).is_empty() or not _natural and Items.in_moat(_moats, x, z):
 		return true
@@ -211,70 +251,190 @@ func _chunk_rng(c: Vector2i, salt: int) -> RandomNumberGenerator:
 	return rng
 
 
-## The cave of a chunk, or {} if it has none:
-## {pos: Vector3 (centre, base height), rot: float, seed: int, ores: Array of node dicts}.
-## The entrance faces the cave's local -Z. Caves sit on fairly flat ground away from spawn.
+## The cave whose entrance is in a chunk, or {}:
+## {entrance: Vector3, dir: Vector2i (into the mountain, along the terrain grid), cut: int
+## (length of the cut in front of the entrance), tops: heights of the mountain above the
+## entrance, rot: float, seed: int, and from cave_gen.gd: pos (floor of the biggest room),
+## rooms, links, parts, buckets, chunks, ores, lights}. The entrance faces local -Z.
 func chunk_cave(c: Vector2i) -> Dictionary:
 	if _cave_cache.has(c):
 		return _cave_cache[c]
 	if _cave_cache.size() > _CACHE_MAX:
 		_cave_cache.clear()
-	var was_natural := _natural
-	_natural = true
-	var cave := {}
-	var rng := _chunk_rng(c, 3)
-	var roll := rng.randf()
-	var origin := Vector2(c.x, c.y) * CHUNK_SIZE
-	# keep the whole dome inside its chunk
-	var p := origin + Vector2(rng.randf_range(CAVE_RADIUS + 1.5, CHUNK_SIZE - CAVE_RADIUS - 1.5), rng.randf_range(CAVE_RADIUS + 1.5, CHUNK_SIZE - CAVE_RADIUS - 1.5))
-	var rot := rng.randf() * TAU
-	var sd := rng.randi()
-	if roll < CAVE_CHANCE and p.length() > 45.0:
-		var lo := ground_y(p.x, p.y)
-		var hi := lo
-		var sum := lo
-		for k in 12:
-			var a := k * TAU / 12.0
-			for r in [CAVE_RADIUS * 0.5, CAVE_RADIUS]:
-				var h := ground_y(p.x + cos(a) * r, p.y + sin(a) * r)
-				lo = minf(lo, h)
-				hi = maxf(hi, h)
-				sum += h
-		if hi - lo < 3.6 and hi < 18.0:
-			# base a little below the average ground: the shell's skirt reaches lower spots
-			cave = {"pos": Vector3(p.x, sum / 25.0 - 0.4, p.y), "rot": rot, "seed": sd, "ores": []}
-			var door := Basis(Vector3.UP, rot) * Vector3(0, 0, -1)
-			var door_ang := atan2(door.z, door.x)
-			var count := rng.randi_range(5, 9)
-			for k in count:
-				# spread around the inside wall, away from the entrance
-				var a := door_ang + rng.randf_range(0.7, TAU - 0.7)
-				var r := rng.randf_range(2.6, CAVE_RADIUS - 2.0)
-				var type := Items.pick_ore(rng.randf())
-				var op := Vector2(p.x + cos(a) * r, p.y + sin(a) * r)
-				cave.ores.append({
-					"id": node_id(c, ORE_SLOT + k),
-					"type": type,
-					"pos": Vector3(op.x, ground_y(op.x, op.y), op.y),
-					"snowy": false,
-					"rot": rng.randf() * TAU,
-					"scale": rng.randf_range(0.85, 1.15),
-					"seed": rng.randi(),
-				})
-	_natural = was_natural
+	var cave := {} if _no_caves.has(c) else _grown_cave(c)
 	_cave_cache[c] = cave
 	return cave
 
 
-## The cave whose dome covers (x, z), widened by margin, or {}.
+func _grown_cave(c: Vector2i) -> Dictionary:
+	if _grown_cache.has(c):
+		return _grown_cache[c]
+	if _grown_cache.size() > _CACHE_MAX:
+		_grown_cache.clear()
+	var cave := {}
+	var site := _cave_site(c)
+	if not site.is_empty() and _is_best_site(c, site):
+		cave = site.duplicate()
+		if not Caves.grow(self, cave, _chunk_rng(c, 4), node_id(c, ORE_SLOT)):
+			cave = {}
+	_grown_cache[c] = cave
+	return cave
+
+
+## Looks for the caves of all chunks within r chunks of c. Slow, see cave_scout.gd: a thread
+## does this with a WorldGen of its own and the result goes to adopt().
+func scout(c: Vector2i, r: int) -> Dictionary:
+	var out := {}
+	for dx in range(-r, r + 1):
+		for dz in range(-r, r + 1):
+			out[c + Vector2i(dx, dz)] = _grown_cave(c + Vector2i(dx, dz))
+	return out
+
+
+func adopt(found: Dictionary) -> void:
+	_grown_cache.merge(found)
+
+
+## Systems must not run into each other: a site gets no cave if there is one with a higher
+## rank too close to it. Sites that got none themselves don't count, so the world is filled as
+## densely as possible. (The rank rises with every step, so this always comes to an end.)
+func _is_best_site(c: Vector2i, site: Dictionary) -> bool:
+	const FAR := 7 # chunks, enough for CAVE_SPACING with both entrances on the outside
+	for dx in range(-FAR, FAR + 1):
+		for dz in range(-FAR, FAR + 1):
+			var other := _cave_site(c + Vector2i(dx, dz))
+			if not other.is_empty() and other.rank > site.rank and other.middle.distance_to(site.middle) < CAVE_SPACING and not _grown_cave(c + Vector2i(dx, dz)).is_empty():
+				return false
+	return true
+
+
+## A place for an entrance in this chunk, or {}.
+func _cave_site(c: Vector2i) -> Dictionary:
+	if _site_cache.has(c):
+		return _site_cache[c]
+	if _site_cache.size() > _CACHE_MAX * 4:
+		_site_cache.clear()
+	var site := {}
+	var rng := _chunk_rng(c, 3)
+	for k in CAVE_TRIES:
+		# cut and entrance stay inside the chunk
+		var dir: Vector2i = [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0)][rng.randi_range(0, 3)]
+		var along := rng.randi_range(2, 18)
+		var side := rng.randi_range(8, CHUNK - 8)
+		var start := Vector2i(side, along if dir.y > 0 else CHUNK - along)
+		if dir.y == 0:
+			start = Vector2i(along if dir.x > 0 else CHUNK - along, side)
+		site = _try_site(c * CHUNK + start, dir, CHUNK - 2 - along)
+		if not site.is_empty():
+			break
+	if not site.is_empty():
+		site["rot"] = atan2(site.dir.x, site.dir.y)
+		site["seed"] = rng.randi()
+		site["rank"] = rng.randi()
+		site["middle"] = Vector2(site.entrance.x, site.entrance.z) + Vector2(site.dir) * Caves.REACH_CENTER
+	_site_cache[c] = site
+	return site
+
+
+## Can a cut start at grid point g and go into the mountain along dir? The slope has to rise
+## fast enough and be thick enough above the first metres of the tunnel.
+func _try_site(g: Vector2i, dir: Vector2i, room: int) -> Dictionary:
+	if Vector2(g).length() * CELL < 45.0:
+		return {}
+	var side := Vector2i(dir.y, -dir.x)
+	var at := func(t: int, u: int) -> float:
+		var v := g + dir * t + side * u
+		return height_at(v.x * CELL, v.y * CELL)
+	var floor_h: float = at.call(0, 0)
+	if at.call(CAVE_CUT + 8, 0) < floor_h + 6.0:
+		return {}
+	# easy to walk up to
+	if absf(at.call(-3, 0) - floor_h) > 2.2 or absf(at.call(0, -2) - at.call(0, 2)) > 2.0:
+		return {}
+	# the entrance is where the slope has become high enough for the tunnel
+	var cut := -1
+	var tops: Array = []
+	for t in range(2, CAVE_CUT + 2):
+		tops = []
+		for u in range(-3, 4):
+			tops.append(at.call(t, u))
+		if tops.min() >= floor_h + Caves.ENTRANCE_HEIGHT + 0.3:
+			cut = t - 1
+			break
+	if cut < 0 or tops.max() > floor_h + 8.0 or cut + 2 > room:
+		return {}
+	for s in range(2, 10):
+		for u in range(-4, 5):
+			if at.call(cut + s, u) < floor_h + Caves.ENTRANCE_HEIGHT + (0.3 if s < 4 else 1.6):
+				return {}
+	var e := g + dir * cut
+	return {"entrance": Vector3(e.x * CELL, floor_h, e.y * CELL), "dir": dir, "cut": cut, "tops": tops}
+
+
+## A point in a cave's coordinates: x sideways, y how far behind the entrance.
+static func cave_local(cave: Dictionary, x: float, z: float) -> Vector2:
+	var dx: float = x - cave.entrance.x
+	var dz: float = z - cave.entrance.z
+	return Vector2(dx * cave.dir.y - dz * cave.dir.x, dx * cave.dir.x + dz * cave.dir.y)
+
+
+## All caves with a part below this chunk.
+func caves_below(c: Vector2i) -> Array:
+	if _cover_cache.has(c):
+		return _cover_cache[c]
+	if _cover_cache.size() > _CACHE_MAX:
+		_cover_cache.clear()
+	var out: Array = []
+	for dx in range(-CAVE_CHUNKS, CAVE_CHUNKS + 1):
+		for dz in range(-CAVE_CHUNKS, CAVE_CHUNKS + 1):
+			var cave := chunk_cave(c + Vector2i(dx, dz))
+			if not cave.is_empty() and cave.chunks.has(c):
+				out.append(cave)
+	_cover_cache[c] = out
+	return out
+
+
+## Floor of the cave that pos is in, NAN if it is not in a cave (but on the surface).
+func cave_floor(pos: Vector3) -> float:
+	for cave in caves_below(chunk_of(pos.x, pos.z)):
+		var f := Caves.field(cave, pos.x, pos.z)
+		# a little beyond the wall still counts, and so does having fallen through the floor
+		if f.z < 1.4 and pos.y < f.x + maxf(f.y, 1.5) + 0.8 and pos.y < ground_y(pos.x, pos.z) - 1.5:
+			return f.x
+	return NAN
+
+
+## Height of whatever is below pos: the floor of a cave or the surface.
+func floor_at(pos: Vector3) -> float:
+	var y := cave_floor(pos)
+	return ground_y(pos.x, pos.z) if is_nan(y) else y
+
+
+## True if a step from a point in a cave to another point would go through its wall.
+func crosses_cave_wall(from: Vector3, to: Vector3) -> bool:
+	for cave in caves_below(chunk_of(from.x, from.z)):
+		var f := Caves.field(cave, from.x, from.z)
+		if f.z < 1.4 and from.y < f.x + f.y + 0.8 and cave_local(cave, to.x, to.z).y > 0.3:
+			return Caves.field(cave, to.x, to.z).z > 0.88
+	return false
+
+
+## The cave whose cut and entrance cover (x, z), widened by margin, or {}.
 func cave_at(x: float, z: float, margin: float = 0.0) -> Dictionary:
-	var cave := chunk_cave(chunk_of(x, z))
-	if not cave.is_empty() and Vector2(x, z).distance_to(Vector2(cave.pos.x, cave.pos.z)) < CAVE_RADIUS + margin:
-		return cave
-	return {}
+	var near := caves_near(Vector3(x, 0, z), margin)
+	return {} if near.is_empty() else near[0]
 
 
-## Caves whose centre is within r metres of pos.
+## True on the way to the entrance of a cave, which stays free of trees and stones.
+func _before_cave(p: Vector2) -> bool:
+	for cave in caves_near(Vector3(p.x, 0, p.y), 14.0):
+		var q := cave_local(cave, p.x, p.y)
+		if absf(q.x) < 4.5 and q.y < 0.0 and q.y > -cave.cut - 14.0:
+			return true
+	return false
+
+
+## Caves whose cut and entrance are within r metres of pos.
 func caves_near(pos: Vector3, r: float) -> Array:
 	var out: Array = []
 	var lo := chunk_of(pos.x - r, pos.z - r)
@@ -282,9 +442,44 @@ func caves_near(pos: Vector3, r: float) -> Array:
 	for cx in range(lo.x, hi.x + 1):
 		for cz in range(lo.y, hi.y + 1):
 			var cave := chunk_cave(Vector2i(cx, cz))
-			if not cave.is_empty() and Vector2(pos.x, pos.z).distance_to(Vector2(cave.pos.x, cave.pos.z)) <= r:
+			if cave.is_empty():
+				continue
+			var p := cave_local(cave, pos.x, pos.z)
+			var d := Vector2(maxf(absf(p.x) - 5.0, 0.0), maxf(maxf(-cave.cut - 1.0 - p.y, p.y - 3.0), 0.0))
+			if d.length() <= r:
 				out.append(cave)
 	return out
+
+
+## Caves that are in the way of a building of this type at (x, z): their entrance or a tunnel
+## right below the ground. Castles need more room, because a moat can be dug around them.
+func caves_under(type: String, x: float, z: float, shrink: float = 0.0) -> Array:
+	var r: float = float(Items.def(type).get("radius", 1.0)) - shrink
+	var castle := type == "castle"
+	var reach := MOAT_REACH * 1.42 - shrink if castle else r
+	var out := caves_near(Vector3(x, 0, z), r)
+	var shallow := height_at(x, z) - (8.0 if castle else 4.5)
+	var lo := chunk_of(x - reach, z - reach)
+	var hi := chunk_of(x + reach, z + reach)
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			for cave in caves_below(Vector2i(cx, cz)):
+				if not out.has(cave) and (Caves.distance(cave, x, z, shallow) < reach or castle and Caves.distance(cave, x, z) < 21.0 - shrink):
+					out.append(cave)
+	return out
+
+
+## Leaves out caves that would be below buildings from before caves were in the mountains.
+## Server and clients call this first, with the kingdom's buildings. Newer buildings can't be
+## that close to a cave (see placement_ok), so the result never changes.
+func keep_clear(buildings: Array) -> void:
+	for b in buildings:
+		if not b.get("indoor", false):
+			for cave in caves_under(String(b.type), b.x, b.z, 0.1):
+				_no_caves[chunk_of(cave.entrance.x, cave.entrance.z)] = true
+	_cave_cache.clear()
+	_cover_cache.clear()
+	_chunk_cache.clear()
 
 
 ## Trees, stones, sticks, small rocks and ores of one chunk: [{id, type, pos, rot, scale, seed, snowy}].
@@ -311,18 +506,26 @@ func chunk_nodes(c: Vector2i) -> Array:
 		var sc := rng.randf_range(0.85, 1.25)
 		var sd := rng.randi()
 		# keep caves (and the space in front of their entrance) clear
-		if p.length() < 5.0 or is_rough(p.x, p.y) or not cave_at(p.x, p.y, 4.5).is_empty():
+		if p.length() < 5.0 or is_rough(p.x, p.y) or not cave_at(p.x, p.y, 4.5).is_empty() or _before_cave(p):
 			continue
+		# the meadows have big trees in groves and nearly nothing in the fields of flowers
+		if meadow_region(p.x, p.y) > 0.5:
+			if grove_at(p.x, p.y) > 0.5:
+				type = "big_tree" if type == "tree" or sd % 3 > 0 else "stone"
+			elif sd % 6 > 0:
+				continue
+			elif type == "tree":
+				type = "big_tree"
 		var ok := true
 		for t in taken:
-			if p.distance_to(t) < 3.0:
+			if p.distance_to(t) < (5.0 if type == "big_tree" else 3.0):
 				ok = false
 				break
 		if not ok:
 			continue
 		taken.append(p)
 		# stones sit on the lowest point under them so they never hover on slopes
-		var y := ground_y(p.x, p.y) if type == "tree" else footprint_y(p.x, p.y, 0.0, Vector2(0.7, 0.7)) + 0.05
+		var y := ground_y(p.x, p.y) if type != "stone" else footprint_y(p.x, p.y, 0.0, Vector2(0.7, 0.7)) + 0.05
 		out.append({
 			"id": node_id(c, k),
 			"type": type,
@@ -346,7 +549,7 @@ func chunk_nodes(c: Vector2i) -> Array:
 		if not blocked:
 			var at := Vector3(p.x, ground_y(p.x, p.y), p.y)
 			out.append({"id": node_id(c, SMALL_SLOT + k), "type": type, "pos": at, "snowy": false, "rot": rot, "scale": sc, "seed": sd})
-	# ores inside this chunk's cave
+	# ores of the cave that starts in this chunk (they can be a few chunks away)
 	var cave := chunk_cave(c)
 	if not cave.is_empty():
 		out.append_array(cave.ores)
@@ -358,7 +561,7 @@ func chunk_nodes(c: Vector2i) -> Array:
 		_natural = false
 		for k in out.size():
 			var dy := ground_y(out[k].pos.x, out[k].pos.z) - before[k]
-			if absf(dy) > 0.001:
+			if absf(dy) > 0.001 and not Items.ORES.has(out[k].type):
 				out[k].pos.y += dy
 	_natural = false
 	_chunk_cache[c] = out
@@ -374,7 +577,7 @@ func node_by_id(id: int) -> Dictionary:
 	return {}
 
 
-## All trees and stones within r metres (horizontally) of pos.
+## Everything but ores within r metres (horizontally) of pos.
 func nodes_near(pos: Vector3, r: float) -> Array:
 	var out: Array = []
 	var lo := chunk_of(pos.x - r, pos.z - r)
@@ -383,7 +586,7 @@ func nodes_near(pos: Vector3, r: float) -> Array:
 	for cx in range(lo.x, hi.x + 1):
 		for cz in range(lo.y, hi.y + 1):
 			for n in chunk_nodes(Vector2i(cx, cz)):
-				if c2.distance_to(Vector2(n.pos.x, n.pos.z)) <= r:
+				if c2.distance_to(Vector2(n.pos.x, n.pos.z)) <= r and not Items.ORES.has(n.type):
 					out.append(n)
 	return out
 

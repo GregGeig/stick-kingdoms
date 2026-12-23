@@ -3,7 +3,9 @@ extends Node3D
 # chests and a house door. Starts its own server with a prepared kingdom, so it needs an
 # empty user folder and refuses to run on your real saves:
 #   HOME=/some/empty/folder godot --path . res://tests/castle_play_test.tscn -- /folder/for/screenshots stairs 24601
-# Parts: stairs, chests, house, upgrades, cannons. Each takes well under a minute, and they can run at the
+# Parts: stairs, chests, house, upgrades, cannons, ores (mining in a cave), menu (save slots),
+# craft (ore tools, rings and their slot), anvil (reforging swords),
+# plant (whip plants), map (minimap, needs no sight of the castle). Each takes well under a minute, and they can run at the
 # same time with a HOME and a port of their own.
 
 const ServerLogic := preload("res://scripts/server/server.gd")
@@ -42,6 +44,10 @@ func _ready() -> void:
 	Net.c_register.rpc_id(1, "tester", "secret1")
 	var res: Array = await Net.auth_result
 	_check(res[0], "logged in")
+	if part == "menu":
+		await _menu(main)
+		_finish()
+		return
 	Net.c_join_kingdom.rpc_id(1, PIN)
 	await Net.world_init
 	await _wait(1.5)
@@ -59,8 +65,22 @@ func _ready() -> void:
 			await _upgrades()
 		"cannons":
 			await _cannons()
+		"plant":
+			await _plant()
+		"map":
+			await _map()
+		"anvil":
+			await _anvil()
+		"craft":
+			await _craft()
+		"ores":
+			await _ores()
 		_:
 			_check(false, "unknown part " + part)
+	_finish()
+
+
+func _finish() -> void:
 	print(part, ": ALL TESTS PASSED" if failed == 0 else ": TESTS FAILED: %d" % failed)
 	OS.kill(_server_pid)
 	get_tree().quit(failed)
@@ -78,6 +98,7 @@ func _prepare_kingdom() -> void:
 	inv[0] = Items.make_stack("wood", 64)
 	inv[1] = Items.make_stack("iron", 10)
 	inv[2] = Items.make_stack("house", 1)
+	inv[3] = Items.make_stack("pickaxe", 1)
 	var removed := {}
 	for n in gen.nodes_near(p, 16.0):
 		removed[str(n.id)] = 1.0e12
@@ -95,10 +116,28 @@ func _prepare_kingdom() -> void:
 		h.y = gen.building_y("house", h.x, h.z, 0.6)
 		buildings.append({"id": 2, "type": "house", "x": h.x, "y": h.y, "z": h.z, "rot": 0.6, "owner": "nobody"})
 		buildings.append({"id": 3, "type": "chest", "x": h.x, "y": h.y + 0.07, "z": h.z, "rot": 0.6, "owner": "nobody", "indoor": true})
+	if part == "craft":
+		var k := 0
+		for id in ["wood", "copper", "iron", "gold", "emerald", "diamond", "ruby"]:
+			inv[k] = Items.make_stack(id, 40)
+			k += 1
+		inv.resize(Items.TOTAL_SLOTS) # like a save from before there were rings
+		var w := Items.to_world(got, Vector3(-3, 0, -3))
+		buildings.append({"id": 2, "type": "workbench", "x": w.x, "y": got.y, "z": w.z, "rot": 0.6, "owner": "nobody"})
+	if part == "plant":
+		inv[0] = Items.make_stack("axe", 1)
+	if part == "anvil":
+		inv[0] = Items.make_stack("iron", 20)
+		inv[1] = Items.make_stack("iron_sword", 1)
+		inv[1].d = 100
+		inv[2] = {}
+		inv[3] = {}
+		var w := Items.to_world(got, Vector3(-3, 0, -3))
+		buildings.append({"id": 2, "type": "anvil", "x": w.x, "y": got.y, "z": w.z, "rot": 0.6, "owner": "nobody"})
 	var kingdoms := {PIN: {
 		"pin": PIN, "owner": "nobody", "seed": 777, "removed": removed, "next_bid": 4, "time": 0.6 if part == "cannons" else 0.3, "day": 1,
 		"buildings": buildings, "chests": chests,
-		"players": {"tester": {"inv": inv, "sel": 4, "hunger": 100.0, "pos": [p.x, 60.0, p.z]}},
+		"players": {"tester": {"inv": inv, "sel": 4, "hunger": 100.0, "hp": 40.0 if part == "craft" else 100.0, "pos": [p.x, 60.0, p.z]}},
 	}}
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(ServerLogic.DATA_DIR))
 	var f := FileAccess.open(ServerLogic.KINGDOMS_FILE, FileAccess.WRITE)
@@ -160,6 +199,377 @@ func _gate_and_stairs() -> void:
 	_check(await _walk(Vector3(0.2, 0, 1.2)) and await _walk(Vector3(2.4, 0, 1.2)) and await _walk(Vector3(2.4, 1.9, 4.9)) and await _walk(Vector3(-2.4, 4.5, 4.9)), "and up the tower from the ground")
 
 
+## Saves in the menu: start two kingdoms with the real buttons, both stay listed.
+func _menu(main) -> void:
+	for n in 2:
+		main.current._show_kingdoms()
+		await _wait(0.4)
+		var empty: Array = _slots(main).filter(func(b): return b.text == tr("KINGDOM_SLOT_EMPTY") % (n + 1))
+		_check(empty.size() == 1, "save %d is empty" % (n + 1))
+		empty[0].pressed.emit()
+		await Net.world_init
+		await _wait(1.0)
+		main.leave_game()
+		await _wait(0.6)
+	main.current._show_kingdoms()
+	await _wait(0.6)
+	await _shot("menu_saves")
+	_check(Net.my_kingdoms.size() == 2, "two saves")
+	var pin: String = Net.my_kingdoms[0].pin
+	_slots(main)[0].pressed.emit()
+	await Net.world_init
+	_check(Net.current_pin == pin, "save 1 opens the first kingdom")
+
+
+func _slots(main) -> Array:
+	return main.current._overlay.find_children("*", "Button", true, false)
+
+
+func _plant() -> void:
+	# the closest tree with a plant
+	var tree := {}
+	for n in game.gen.nodes_near(Vector3(castle.x, 0, castle.z), 150.0):
+		if n.type in ["tree", "big_tree"] and int(n.seed) % ServerLogic.PLANT_ONE_IN == 0:
+			var p := ServerLogic.plant_spot(game.gen, n)
+			if p != Vector3.INF and p.distance_to(_world(Vector3.ZERO)) > 25.0 and (tree.is_empty() or n.pos.distance_to(_world(Vector3.ZERO)) < tree.pos.distance_to(_world(Vector3.ZERO))):
+				tree = n
+	_check(not tree.is_empty(), "there is a tree with a plant")
+	var spot := ServerLogic.plant_spot(game.gen, tree)
+	var out: Vector3 = (spot - tree.pos) * Vector3(1, 0, 1)
+	out = out.normalized()
+	var id := -1
+	for k in 60:
+		_stand(spot + out * 14.0)
+		await _wait(0.2)
+		for i in game._animals:
+			if game._animals[i].type == "plant" and game._animals[i].pos.distance_to(spot) < 0.5:
+				id = i
+		if id >= 0:
+			break
+	_check(id >= 0, "a plant grows next to the tree")
+	if id < 0:
+		return
+	# too far away for its vines, but awake
+	_stand(spot + out * 8.2)
+	await _wait(3.0)
+	_check(Net.health > 99.0, "8 m away is safe")
+	_check(game._animals[id].moving == 2.0, "it noticed the player")
+	await _plant_shot(spot, out, "plant_awake")
+	# within reach of the vines, but out of reach for the axe
+	_stand(spot + out * 5.8)
+	for k in 40:
+		await _wait(0.05)
+		if game._animals[id].moving == 3.0:
+			break
+	_check(game._animals[id].moving == 3.0 and Net.health > 99.0, "raises its vines first")
+	await _wait(0.2)
+	await _plant_shot(spot, out, "plant_raised", 0.0)
+	for k in 40:
+		await _wait(0.05)
+		if Net.health < 95.0:
+			break
+	_check(absf(Net.health - 88.0) < 2.0, "the lash hits from 5.8 m (health %.0f)" % Net.health)
+	await _wait(0.1)
+	await _plant_shot(spot, out, "plant_lash", 0.0)
+	# dodge: step back as soon as the vines go up
+	_stand(spot + out * 8.2)
+	await _wait(2.5)
+	var before := Net.health
+	_stand(spot + out * 6.0)
+	for k in 60:
+		await get_tree().process_frame
+		if game._animals[id].moving == 3.0:
+			break
+	_stand(spot + out * 8.2)
+	await _wait(1.0)
+	_check(Net.health >= before - 0.1, "stepping back in time dodges it")
+	_check(game._animals[id].pos.distance_to(spot) < 0.1, "it never moves")
+	# 6 hits with an axe, seen from the player: aimed with the crosshair
+	Net.c_select.rpc_id(1, 0)
+	await _wait(0.3)
+	var swings := 0
+	while game._animals.has(id) and swings < 12:
+		_stand(spot + out * 2.0)
+		player.yaw = atan2(out.x, out.z)
+		player.pitch = -0.15
+		await _wait(0.1)
+		if not game._animals.has(id):
+			break
+		swings += 1
+		player._primary()
+		await _wait(0.4)
+	_check(swings >= 6 and swings <= 8, "the axe kills it with 6 hits (%d swings)" % swings)
+	await _wait(0.3)
+	_check(game._drops.values().any(func(d): return d.item == "wood"), "it drops wood")
+	_check(Items.plant_damage("axe") == 3 and Items.plant_damage("iron_sword") == 5 and Items.plant_damage("pickaxe") == 1 and Items.plant_damage("") == 1, "axe and sword hurt it most")
+
+
+func _map() -> void:
+	var map = game.hud.map
+	await _wait(4.0) # a window in the background draws fewer frames
+	_check(map._tiles.size() >= 16, "the land is painted (%d tiles)" % map._tiles.size())
+	_check(map.deaths.is_empty(), "no deaths yet")
+	_check(map._on_map(player.global_position.x, player.global_position.z).distance_to(Vector2(110, 110)) < 0.5, "the player is in the middle")
+	await _shot("map_castle")
+	# the castle is out of range
+	_stand(_world(Vector3.ZERO) + Vector3(100, 0, 60))
+	await _wait(3.0)
+	await _shot("map_far")
+	# let a whip plant defeat the player
+	var spot := Vector3.INF
+	for n in game.gen.nodes_near(Vector3(castle.x, 0, castle.z), 150.0):
+		if n.type in ["tree", "big_tree"] and int(n.seed) % ServerLogic.PLANT_ONE_IN == 0:
+			var p := ServerLogic.plant_spot(game.gen, n)
+			if p != Vector3.INF and p.distance_to(_world(Vector3.ZERO)) > 25.0:
+				spot = p
+				break
+	var died := [false]
+	Net.respawned.connect(func(_p): died[0] = true)
+	_stand(spot + Vector3(0, 0, 14))
+	await _wait(2.0)
+	for k in 120:
+		if died[0]:
+			break
+		_stand(spot + Vector3(0, 0, 3))
+		await _wait(0.25)
+	_check(died[0] and map.deaths.size() == 1, "defeated once")
+	if map.deaths.is_empty():
+		return
+	_check(Vector2(map.deaths[0][0] - spot.x, map.deaths[0][1] - spot.z).length() < 5.0, "the skull is at the right place")
+	await _wait(2.0)
+	await _shot("map_skull_far")
+	_stand(spot + Vector3(0, 0, 25))
+	await _wait(2.5)
+	await _shot("map_skull")
+	# only the last ones are kept
+	for k in 9:
+		map.add_death(Vector3(k, 0, k))
+	_check(map.deaths.size() == Items.DEATHS_SHOWN and map.deaths[-1][0] == 8.0, "shows the last 5")
+	# still there after coming back
+	var got := []
+	Net.world_init.connect(func(d): got.append(d.me.deaths), CONNECT_ONE_SHOT)
+	Net.c_leave_kingdom.rpc_id(1)
+	await _wait(0.5)
+	Net.c_join_kingdom.rpc_id(1, PIN)
+	await _wait(2.0)
+	_check(got.size() == 1 and got[0].size() == 1 and Vector2(got[0][0][0] - spot.x, got[0][0][1] - spot.z).length() < 5.0, "the server remembers it")
+
+
+func _stand(pos: Vector3) -> void:
+	pos.y = game.gen.floor_at(pos) + 0.1
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+
+
+func _plant_shot(spot: Vector3, out_dir: Vector3, name: String, settle := 0.3) -> void:
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.fov = 60
+	var side := out_dir.cross(Vector3.UP)
+	cam.look_at_from_position(spot + side * 7.5 + out_dir * 3.0 + Vector3(0, 2.8, 0), spot + out_dir * 3.0 + Vector3(0, 1.2, 0))
+	cam.current = true
+	if settle > 0.0:
+		await _wait(settle)
+	await _shot(name)
+	player.camera.current = true
+	cam.queue_free()
+
+
+func _anvil() -> void:
+	_put(Vector3(-3, 0.3, -1.4))
+	await _look(Vector3(-3, 0, -3), -0.35)
+	await _shot("anvil")
+	await _use("anvil", 0)
+	await _wait(0.5)
+	_check(Net.held_item_id() == "iron_sword", "the sword is taken into the hand")
+	var iron := 20
+	for shape in ["longsword", "katana", "ottoman", ""]:
+		for row in game.inventory_ui._rows:
+			if row.shape == shape:
+				_check(not row.button.disabled, "can reforge to '%s'" % shape)
+				row.button.pressed.emit()
+		await _wait(0.4)
+		iron -= 2
+		_check(Net.held_item_id() == Items.reshaped("iron_sword", shape) and Net.inventory[1].d == 100, "is now %s, as worn as before" % Net.held_item_id())
+		_check(Items.count(Net.inventory, "iron") == iron, "took 2 iron")
+		_check(tr(Items.name_key(Net.held_item_id())).find("ITEM_") < 0, "it is called " + tr(Items.name_key(Net.held_item_id())))
+		if shape == "katana":
+			await _shot("anvil_window")
+		if shape != "":
+			game._toggle_inventory()
+			await _use("anvil", 0)
+	game._toggle_inventory()
+	_put(Vector3(5, 0.3, 5))
+	await _wait(0.4)
+	Net.c_craft.rpc_id(1, "@katana")
+	await _wait(0.4)
+	_check(Net.held_item_id() == "iron_sword", "only next to the anvil")
+	# the ottoman sword also hurts the closest second enemy of the same kind
+	var logic = ServerLogic.new()
+	var foes := {}
+	for f in [[1, "golem", 0.0], [2, "golem", 2.0], [3, "golem", 1.0], [4, "bear", 0.5], [5, "golem", 9.0]]:
+		foes[f[0]] = {"type": f[1], "pos": Vector3(f[2], 0, 0), "hp": 18}
+	logic.runtime["x"] = {"animals": foes, "peers": {}}
+	logic._sweep("x", foes[1], "iron_sword@katana", 4)
+	_check(foes.values().all(func(f): return f.hp == 18), "a katana only hits one enemy")
+	logic._sweep("x", foes[1], "iron_sword@ottoman", 4)
+	_check(foes[3].hp == 14 and foes[1].hp == 18 and foes[2].hp == 18 and foes[4].hp == 18, "the ottoman sword cuts one more")
+	logic.runtime.clear()
+	logic.free()
+	# hits a cow (30 hp) needs with an iron sword: 10 damage, long sword 13, katana 8
+	_check(Items.hunt_damage("iron_sword@longsword") == 13 and Items.hunt_damage("iron_sword@katana") == 8 and Items.hunt_damage("iron_sword") == 10, "damage of the shapes")
+
+
+func _make(id: String) -> bool:
+	Net.c_craft.rpc_id(1, id)
+	await _wait(0.25)
+	return _slot_of(id) >= 0
+
+
+func _craft() -> void:
+	_check(Net.inventory.size() == Items.ALL_SLOTS, "an old save gets the ring slot")
+	_put(Vector3(-3, 0.3, -1.6))
+	await _wait(0.6)
+	for id in ["ring_healing", "ring_protection", "ring_strength", "copper_pickaxe", "iron_sword", "gold_axe", "emerald_axe", "diamond_pickaxe", "diamond_sword"]:
+		_check(await _make(id), "made " + id)
+	_check(Items.count(Net.inventory, "ruby") == 37 and Items.count(Net.inventory, "gold") == 28, "3 rings took 3 rubies and 9 gold, the axe 3 gold")
+	_check(Items.RECIPES.all(func(r): return not r.cost.has("ruby") or Items.def(r.id).kind == "accessory"), "rubies are only for rings")
+	var ring := Items.ACCESSORY_SLOT
+	Net.c_move_slot.rpc_id(1, _slot_of("iron_sword"), ring)
+	await _wait(0.3)
+	_check(Net.inventory[ring].is_empty(), "no sword in the ring slot")
+	# without a ring, then with the one for healing
+	await _wait(5.0)
+	var hp := Net.health
+	await _wait(4.0)
+	var slow := Net.health - hp
+	Net.c_move_slot.rpc_id(1, _slot_of("ring_healing"), ring)
+	await _wait(2.1)
+	hp = Net.health
+	await _wait(4.0)
+	_check(Net.health - hp > slow * 2.0 and slow > 0.0, "healing: %.1f instead of %.1f health in 4 s" % [Net.health - hp, slow])
+	Net.c_move_slot.rpc_id(1, ring, _slot_of("wood"))
+	await _wait(0.3)
+	_check(not Net.inventory[ring].is_empty() and Net.inventory[ring].id == "ring_healing", "wood can't be swapped into the ring slot")
+	await _shot("craft_hotbar")
+	_check(game.hud._slots.size() == Items.HOTBAR_SIZE, "no ring slot in the hotbar while playing")
+	_check(Models.held_item("ring_healing").get_child_count() == 0, "a ring is never shown on the player")
+	game._toggle_inventory()
+	await _wait(0.5)
+	await _shot("craft_inventory")
+	var ui = game.inventory_ui
+	ui._on_slot(ring, MOUSE_BUTTON_RIGHT)
+	await _wait(0.3)
+	_check(Net.inventory[ring].is_empty() and _slot_of("ring_healing") >= 0, "right click takes the ring off")
+	ui._on_slot(_slot_of("ring_strength"), MOUSE_BUTTON_RIGHT)
+	await _wait(0.3)
+	_check(_slot_of("ring_strength") == ring, "right click puts a ring on")
+	game._toggle_inventory()
+	player._interact()
+	await _wait(0.5)
+	await _shot("craft_station")
+	if game.inventory_ui:
+		game._toggle_inventory()
+	# a cow has 30 hp: an iron sword (10) with the ring (15) needs 2 hits instead of 3
+	Net.c_move_slot.rpc_id(1, _slot_of("iron_sword"), 0)
+	Net.c_select.rpc_id(1, 0)
+	await _wait(0.3)
+	_check(await _hits("cow", 5) == 2, "strength: iron sword kills a cow with 2 hits")
+	# a bear takes 14 health, 9.8 with the ring for protection
+	Net.c_move_slot.rpc_id(1, _slot_of("ring_protection"), ring)
+	await _wait(0.3)
+	var before := Net.health
+	await _hits("bear", 1)
+	for k in 60:
+		if Net.health < before - 5.0:
+			break
+		await _wait(0.1)
+	# up to 3.5 health came back since the last update; without the ring it would be more than 10.4
+	var took := before - Net.health
+	_check(took > 6.2 and took < 10.3, "protection: a bear takes %.1f health" % (before - Net.health))
+
+
+## Walks up to the closest animal of a type and hits it, at most n times. Returns the hits.
+func _hits(type: String, n: int) -> int:
+	var id := -1
+	for i in game._animals:
+		if game._animals[i].type == type and (id < 0 or game._animals[i].root.global_position.distance_to(player.global_position) < game._animals[id].root.global_position.distance_to(player.global_position)):
+			id = i
+	if id < 0:
+		return -1
+	for k in n:
+		if not game._animals.has(id):
+			return k
+		player.global_position = game._animals[id].root.global_position + Vector3(1.0, 0.3, 0)
+		await _wait(0.2)
+		Net.c_attack.rpc_id(1, "animal", id)
+		await _wait(0.35)
+	return n
+
+
+## Mines ores in a cave with the real camera, crosshair and attack.
+func _ores() -> void:
+	var gen: WorldGen = game.gen
+	var cave := {}
+	for r in range(2, 20):
+		for cx in range(-r, r + 1):
+			for cz in range(-r, r + 1):
+				if cave.is_empty():
+					cave = gen.chunk_cave(Vector2i(cx, cz))
+	Net.c_select.rpc_id(1, 3)
+	var mined := 0
+	var tried := 0
+	for ore in cave.ores.slice(0, 5):
+		tried += 1
+		var before := Items.count(Net.inventory, ore.type)
+		# stand towards the middle of the closest room or tunnel
+		var side := Vector3.ZERO
+		var best := INF
+		for part in cave.parts:
+			var c := Geometry3D.get_closest_point_to_segment(ore.pos, part.a, part.b)
+			if c.distance_to(ore.pos) < best:
+				best = c.distance_to(ore.pos)
+				side = c - ore.pos
+		side.y = 0
+		var at: Vector3 = ore.pos + side.normalized() * 1.9
+		at.y = gen.floor_at(at) + 0.2
+		player.global_position = at
+		player.velocity = Vector3.ZERO
+		await _wait(1.5)
+		for k in 60:
+			var to: Vector3 = ore.pos + Vector3(0, 0.6, 0) - player.camera.global_position
+			player.yaw = atan2(-to.x, -to.z)
+			player.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+			await get_tree().process_frame
+		var hit: Dictionary = player.aim()
+		print("  %s: aims at %s" % [ore.type, hit.collider.get_meta("kind", "rock") if not hit.is_empty() else "nothing"])
+		if tried == 1:
+			await _shot("ore")
+		var hits := [0]
+		var count := func(id: int): if id == ore.id: hits[0] += 1
+		Net.node_hit.connect(count)
+		for k in 40: # a golem in the way takes a few swings too, or sends the player home
+			if player.global_position.distance_to(at) > 5.0:
+				player.global_position = at
+				player.velocity = Vector3.ZERO
+				await _wait(0.5)
+				var to: Vector3 = ore.pos + Vector3(0, 0.6, 0) - player.camera.global_position
+				player.yaw = atan2(-to.x, -to.z)
+				player.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+			player._primary()
+			await _wait(0.5)
+			if game._removed.has(str(ore.id)):
+				break
+		Net.node_hit.disconnect(count)
+		print("  %d hits of %d, broken: %s, health %d" % [hits[0], Items.NODES[ore.type].hits, game._removed.has(str(ore.id)), Net.health])
+		for id in game._drops.keys():
+			Net.c_pickup.rpc_id(1, id)
+		await _wait(0.4)
+		if Items.count(Net.inventory, ore.type) > before:
+			mined += 1
+	_check(mined == tried, "mined %d of %d ores" % [mined, tried])
+
+
 func _chests() -> void:
 	_put(Vector3(1.6, 9.1, 3.6))
 	await _wait(0.4)
@@ -167,25 +577,25 @@ func _chests() -> void:
 	await _wait(0.5)
 	_check(game.inventory_ui != null and game.inventory_ui.chest_mode, "chest opened")
 	_check(Net.chest.size() == 20, "chest has %d slots" % Net.chest.size())
-	Net.c_chest_move.rpc_id(1, 1, Items.TOTAL_SLOTS + 19)
+	Net.c_chest_move.rpc_id(1, 1, Items.ALL_SLOTS + 19)
 	await _wait(0.3)
 	_check(Items.count(Net.chest, "iron") == 10 and Items.count(Net.inventory, "iron") == 0, "iron moved into the chest")
 	await _shot("7_chest")
-	Net.c_chest_move.rpc_id(1, Items.TOTAL_SLOTS + 19, 1)
+	Net.c_chest_move.rpc_id(1, Items.ALL_SLOTS + 19, 1)
 	await _wait(0.3)
 	_check(Items.count(Net.chest, "iron") == 0 and Items.count(Net.inventory, "iron") == 10, "and back")
 	Net.c_chest_move.rpc_id(1, 0, 99)
-	Net.c_chest_move.rpc_id(1, 0, Items.TOTAL_SLOTS + 3)
+	Net.c_chest_move.rpc_id(1, 0, Items.ALL_SLOTS + 3)
 	await _wait(0.3)
 	game._toggle_inventory()
 	await _wait(0.2)
-	Net.c_chest_move.rpc_id(1, 1, Items.TOTAL_SLOTS)
+	Net.c_chest_move.rpc_id(1, 1, Items.ALL_SLOTS)
 	await _wait(0.3)
 	_check(Items.count(Net.inventory, "iron") == 10, "a closed chest takes nothing")
 	await _use("chest", 0)
 	await _wait(0.4)
 	_check(Items.count(Net.chest, "wood") == 64, "contents stay in the chest")
-	Net.c_chest_move.rpc_id(1, Items.TOTAL_SLOTS + 3, 0)
+	Net.c_chest_move.rpc_id(1, Items.ALL_SLOTS + 3, 0)
 	await _wait(0.3)
 	game._toggle_inventory()
 	game._toggle_inventory()
@@ -276,7 +686,7 @@ func _upgrades() -> void:
 	game.open_chest_from_chair(1)
 	await _wait(0.4)
 	_check(player.sitting and game.inventory_ui.chest_mode and not game.inventory_ui is UpgradeUI, "chest opened from the chair")
-	Net.c_chest_move.rpc_id(1, 1, Items.TOTAL_SLOTS + 15)
+	Net.c_chest_move.rpc_id(1, 1, Items.ALL_SLOTS + 15)
 	await _wait(0.3)
 	var house: Dictionary = game.building_by_id(2)
 	var chest: Dictionary = game.building_by_id(3)

@@ -3,6 +3,8 @@ extends Node3D
 
 const SettingsPanel := preload("res://scripts/ui/settings_panel.gd")
 
+const SAVE_SLOTS := 5 # shown at least
+
 var main: Node
 var start_message := ""
 
@@ -15,6 +17,7 @@ var _buttons: VBoxContainer
 var _status: Label
 var _overlay: Control
 var _busy := false
+var _kingdom_status: Label
 
 
 func _ready() -> void:
@@ -66,6 +69,7 @@ func _ready() -> void:
 	_ui.add_child(_status)
 	_refresh_status()
 	Lang.changed.connect(_refresh_status)
+	Net.kingdom_result.connect(_on_kingdom_result)
 	if start_message != "":
 		_message(start_message)
 
@@ -159,6 +163,7 @@ func _on_play() -> void:
 	if Net.logged_in and Net.is_online():
 		_show_kingdoms()
 		return
+	var problem := ""
 	var sess := Net.load_session()
 	if not sess.is_empty() and sess.token != "":
 		if sess.server != "":
@@ -173,8 +178,11 @@ func _on_play() -> void:
 				_refresh_status()
 				_show_kingdoms()
 				return
+			problem = res[1]
+		else:
+			problem = "ERR_CONNECT"
 		_busy = false
-	_show_login()
+	_show_login(problem)
 
 
 func _show_wait(key: String) -> void:
@@ -222,7 +230,7 @@ func _ensure_connected() -> bool:
 	return false
 
 
-func _show_login() -> void:
+func _show_login(problem: String = "") -> void:
 	var m := UIStyle.modal(600)
 	var box: VBoxContainer = m.box
 	box.add_child(UIStyle.heading("LOGIN_TITLE"))
@@ -249,7 +257,11 @@ func _show_login() -> void:
 	host.text = "HOST_LOCAL"
 	host.button_pressed = Settings.host_local
 	box.add_child(host)
-	var status := UIStyle.label("", 22, true)
+	# the address goes with the box, so nobody plays on the wrong server by accident
+	host.toggled.connect(func(on: bool):
+		if on != _is_local(srv.text):
+			srv.text = "127.0.0.1" if on else Settings.OFFICIAL_SERVER)
+	var status := UIStyle.label(problem, 22, true)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.add_theme_color_override("font_color", Color(0.7, 0.1, 0.05))
 	box.add_child(status)
@@ -312,15 +324,35 @@ func _show_kingdoms() -> void:
 	var m := UIStyle.modal(640)
 	var box: VBoxContainer = m.box
 	box.add_child(UIStyle.heading("KINGDOM_TITLE"))
-	if not Net.my_kingdoms.is_empty():
-		box.add_child(UIStyle.label("KINGDOM_YOURS", 24))
-		for k in Net.my_kingdoms:
-			var b := UIStyle.wood_button(tr("KINGDOM_ENTRY") % [k.pin, k.owner], Vector2(580, 60), 24)
+	# own kingdoms are the saves; there is always an empty one left
+	var own := Net.my_kingdoms.filter(func(k): return k.mine)
+	var joined := Net.my_kingdoms.filter(func(k): return not k.mine)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 8)
+	rows.add_child(UIStyle.label("KINGDOM_SAVES", 24))
+	for i in maxi(SAVE_SLOTS, own.size() + 1):
+		var b := UIStyle.wood_button("", Vector2(580, 50), 22)
+		if i < own.size():
+			var saved: Dictionary = own[i]
+			b.text = tr("KINGDOM_SLOT") % [i + 1, int(saved.get("day", 1)), saved.pin]
+			b.pressed.connect(func(): _enter(saved.pin))
+		else:
+			b.text = tr("KINGDOM_SLOT_EMPTY") % (i + 1)
+			b.modulate = Color(1, 1, 1, 0.85)
+			b.pressed.connect(func(): Net.c_create_kingdom.rpc_id(1))
+		rows.add_child(b)
+	if not joined.is_empty():
+		rows.add_child(UIStyle.label("KINGDOM_JOINED", 24))
+		for k in joined:
+			var b := UIStyle.wood_button(tr("KINGDOM_ENTRY") % [k.pin, k.owner], Vector2(580, 50), 22)
 			b.pressed.connect(func(): _enter(k.pin))
-			box.add_child(b)
-		box.add_child(HSeparator.new())
-	var create := UIStyle.wood_button("KINGDOM_CREATE", Vector2(580, 72), 30)
-	box.add_child(create)
+			rows.add_child(b)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(600, 330)
+	scroll.add_child(rows)
+	box.add_child(scroll)
+	box.add_child(HSeparator.new())
 	var join_row := HBoxContainer.new()
 	join_row.add_theme_constant_override("separation", 12)
 	var pin := LineEdit.new()
@@ -358,19 +390,19 @@ func _show_kingdoms() -> void:
 		_close_overlay())
 	bottom.add_child(logout)
 	box.add_child(bottom)
-	create.pressed.connect(func():
-		status.text = ""
-		Net.c_create_kingdom.rpc_id(1))
 	join.pressed.connect(func():
 		if pin.text.length() != 6:
 			status.text = "ERR_PIN_FORMAT"
 			return
 		_enter(pin.text))
 	pin.text_submitted.connect(func(_t): join.pressed.emit())
-	Net.kingdom_result.connect(func(ok, msg):
-		if not ok and is_instance_valid(status):
-			status.text = msg)
+	_kingdom_status = status
 	_open_overlay(m.root)
+
+
+func _on_kingdom_result(ok: bool, msg: String) -> void:
+	if not ok and is_instance_valid(_kingdom_status):
+		_kingdom_status.text = msg
 
 
 func _enter(pin: String) -> void:
