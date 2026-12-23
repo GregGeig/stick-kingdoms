@@ -79,6 +79,12 @@ The server stores accounts and kingdoms in `user://server/` (on macOS that is
 `~/Library/Application Support/Godot/app_userdata/Stick Kingdoms/server/`). Passwords are stored
 salted and hashed.
 
+## Preview folder
+
+`preview/` is a copy of v0.2.4, the version from before the caves, monsters, meadows, ore gear, anvil
+and minimap. It is a Godot project of its own (`godot --path preview`) called "Stick Kingdoms
+Preview" and keeps its saves in a separate folder, so it can't touch the saves of the new version.
+
 ## Controls
 
 | Key | Action |
